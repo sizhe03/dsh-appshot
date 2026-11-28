@@ -55,11 +55,17 @@ window.__ModuleLoader__.load({
       return '窗口'
     }
 
-    /** Window used by the "automatic" destination rule. */
+    /**
+     * Window used by the "automatic" destination rule.
+     *
+     * Consecutive appshots belong together: taking several in a row and having
+     * each open a new chat would scatter one reading session across many
+     * conversations.
+     */
     const RECENT_CHAT_MS = 60_000
 
     /**
-     * Settings page for Appshot.
+     * Settings page for Appshots.
      *
      * Layout follows the host's own settings pages: a title, a short
      * description, then grouped rows on a bordered panel. Controls are written
