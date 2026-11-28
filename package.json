@@ -1,6 +1,6 @@
 {
   "name": "dsh-appshot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": false,
   "description": "Capture the frontmost app window as an appshot: the window image plus the accessibility tree it exposes, text outside the viewport included, straight into the DSH composer. Not a screenshot tool.",
   "type": "module",
@@ -53,5 +53,13 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sizhe03/dsh-appshot.git"
+  },
+  "homepage": "https://github.com/sizhe03/dsh-appshot#readme",
+  "bugs": {
+    "url": "https://github.com/sizhe03/dsh-appshot/issues"
   }
 }
