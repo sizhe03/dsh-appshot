@@ -124,3 +124,5 @@ MIT。见 [LICENSE](LICENSE)。
 ## 更多
 
 设计取舍与实测数据见 [docs/DETAIL.md](docs/DETAIL.md)。
+
+发布流程与一条硬规矩（任何形式的发布都必须等维护者下令）见 [docs/RELEASE.md](docs/RELEASE.md)。
