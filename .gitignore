@@ -1,0 +1,16 @@
+# Dependencies are installed by consumers and by CI, never committed.
+node_modules/
+
+# `npm pack` output from a local dry run.
+*.tgz
+
+# Editor and OS noise.
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local capture output: the plugin writes snapshots beside the workspace during
+# development, and they must never reach the repository.
+_test_out/
+*.log

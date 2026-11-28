@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-label="应用快照的两个来源：窗口画面与无障碍树，合成一份 appshot 送进对话">
+  <style>
+    .bg      { fill: #ffffff; }
+    .box     { fill: #f7f8fa; stroke: #d6dae1; stroke-width: 1.4; }
+    .box-hi  { fill: #eef2ff; stroke: #4d6bfe; stroke-width: 1.6; }
+    .lane    { fill: none; stroke: #9aa3b2; stroke-width: 1.6; }
+    .lane-hi { fill: none; stroke: #4d6bfe; stroke-width: 1.8; }
+    .t       { font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    .t-title { font-size: 13.5px; font-weight: 600; fill: #1b1f26; }
+    .t-sub   { font-size: 11.5px; fill: #6b7280; }
+    .t-mono  { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 11px; fill: #4d6bfe; }
+    .t-cap   { font-size: 11px; fill: #8b93a1; }
+    .arrow   { fill: #9aa3b2; }
+    .arrow-hi{ fill: #4d6bfe; }
+  </style>
+
+  <rect class="bg" width="760" height="300"/>
+
+  <!-- trigger -->
+  <rect class="box-hi" x="16" y="120" width="118" height="60" rx="12"/>
+  <text class="t t-title" x="75" y="145" text-anchor="middle">左右两个 Ctrl</text>
+  <text class="t t-mono"  x="75" y="165" text-anchor="middle">Ctrl + Ctrl</text>
+
+  <!-- split -->
+  <path class="lane" d="M134 150 H166 V72 H196" marker-end="url(#a)"/>
+  <path class="lane" d="M134 150 H166 V228 H196" marker-end="url(#a)"/>
+
+  <!-- source 1: pixels -->
+  <rect class="box" x="200" y="40" width="196" height="64" rx="10"/>
+  <text class="t t-title" x="216" y="66">窗口画面</text>
+  <text class="t t-mono"  x="216" y="86">PrintWindow</text>
+  <text class="t t-sub"   x="316" y="86">窗口自身像素</text>
+
+  <!-- source 2: accessibility -->
+  <rect class="box" x="200" y="196" width="196" height="64" rx="10"/>
+  <text class="t t-title" x="216" y="222">无障碍树</text>
+  <text class="t t-mono"  x="216" y="242">UIA / MSAA</text>
+  <text class="t t-sub"   x="316" y="242">应用报告的控件</text>
+
+  <!-- merge -->
+  <path class="lane" d="M396 72 H436 V150 H470" marker-end="url(#a)" />
+  <path class="lane" d="M396 228 H436 V150 H470" marker-end="url(#a)"/>
+
+  <!-- envelope -->
+  <rect class="box-hi" x="474" y="100" width="140" height="100" rx="10"/>
+  <text class="t t-mono" x="544" y="128" text-anchor="middle">&lt;appshot&gt;</text>
+  <text class="t t-sub"  x="544" y="150" text-anchor="middle">图 + 语义树</text>
+  <text class="t t-sub"  x="544" y="170" text-anchor="middle">含屏幕外文字</text>
+
+  <!-- to composer -->
+  <path class="lane-hi" d="M614 150 H654" marker-end="url(#ah)"/>
+
+  <!-- composer -->
+  <rect class="box" x="658" y="112" width="86" height="76" rx="10"/>
+  <text class="t t-title" x="701" y="142" text-anchor="middle">输入框</text>
+  <text class="t t-sub"   x="701" y="162" text-anchor="middle">模型收到</text>
+  <text class="t t-sub"   x="701" y="178" text-anchor="middle">全部文字</text>
+
+  <!-- source contrast -->
+  <text class="t t-cap" x="200" y="290">截图只取「窗口画面」这一路；应用快照两路都取。</text>
+
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="arrow" d="M1 1.6 L8 5 L1 8.4 Z"/>
+    </marker>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="arrow-hi" d="M1 1.6 L8 5 L1 8.4 Z"/>
+    </marker>
+  </defs>
+</svg>

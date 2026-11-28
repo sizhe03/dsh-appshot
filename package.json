@@ -1,0 +1,57 @@
+{
+  "name": "dsh-appshot",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Capture the frontmost app window as an appshot: the window image plus the accessibility tree it exposes, text outside the viewport included, straight into the DSH composer. Not a screenshot tool.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "assets",
+    "locale",
+    "docs",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "test"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "appshot",
+    "accessibility",
+    "accessibility-tree",
+    "uia",
+    "msaa",
+    "windows"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@koromix/koffi-win32-x64": "^3.3.8",
+    "koffi": "^3.1.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Appshot",
+    "description": "Press both Ctrl keys to capture the frontmost window: the image plus the accessibility tree it exposes. Text outside the viewport included, no OCR.",
+    "detail": "docs/DETAIL.md"
+  }
+}
