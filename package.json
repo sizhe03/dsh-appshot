@@ -22,7 +22,13 @@
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
-    "test"
+    "test",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "THIRD_PARTY_NOTICES.md",
+    "README.en.md"
   ],
   "keywords": [
     "deepseek-harness",

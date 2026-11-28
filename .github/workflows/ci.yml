@@ -1,0 +1,89 @@
+# 每次推送都跑测试，不只是发版时。
+#
+# publish.yml 跑同一套测试，但它只在版本标签上触发——意味着一个坏掉的测试要等到
+# 发版那一刻才发现。这个工作流在每次分支推送和 PR 上跑，失败随改动一起到达。
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        # koffi ships a platform-specific binary; the Windows package will not
+        # install on this runner, so only the pure-JS tests run here.
+        run: npm install --no-audit --no-fund || echo "install skipped (native deps are Windows-only)"
+
+      - name: Package parses
+        run: node --check index.js && node --check client.js
+
+      - name: Tests pass
+        run: npm test
+
+      - name: Locale files are valid JSON
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            for (const lang of ["en", "zh"]) {
+              const file = `locale/${lang}.json`;
+              const data = JSON.parse(fs.readFileSync(file, "utf8"));
+              if (!data.meta?.title || !data.meta?.description) {
+                console.error(`${file}: meta.title or meta.description missing`);
+                process.exit(1);
+              }
+              console.log(`${file}: ok`);
+            }
+          '
+
+      - name: README links that point at repo files exist
+        # A broken relative link renders as a 404 on the repository page, and no
+        # other check notices it.
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const md = fs.readFileSync("README.md", "utf8");
+            const refs = [...md.matchAll(/!?\[[^\]]*\]\((?!https?:|#)([^)#]+)/g)].map((m) => m[1]);
+            const seen = new Set();
+            let bad = 0;
+            for (const ref of refs) {
+              if (seen.has(ref)) continue;
+              seen.add(ref);
+              if (!fs.existsSync(ref)) {
+                console.error(`missing: ${ref}`);
+                bad++;
+              }
+            }
+            console.log(`${seen.size} local links checked, ${bad} missing`);
+            if (bad) process.exit(1);
+          '
+
+      - name: Package manifest is coherent
+        # The two mistakes a release cannot undo: a tag that disagrees with the
+        # manifest, and a package npm will refuse.
+        run: |
+          node -e '
+            const pkg = require("./package.json");
+            const problems = [];
+            if (pkg.private) problems.push("private:true — npm refuses to publish this");
+            if (!pkg.repository?.url) problems.push("repository.url missing — OIDC cannot match a trusted publisher");
+            if (!pkg.license) problems.push("license missing");
+            if (!pkg.files?.length) problems.push("files[] missing — the package has no allowlist");
+            if (!pkg.engines?.node) problems.push("engines.node missing");
+            for (const p of problems) console.error(`::error::${p}`);
+            if (problems.length) process.exit(1);
+            console.log("manifest ok:", pkg.name, pkg.version);
+          '

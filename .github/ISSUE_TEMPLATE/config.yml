@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用排查 · Troubleshooting
+    url: https://github.com/sizhe03/dsh-appshot/blob/main/docs/TROUBLESHOOTING.md
+    about: 抓不全、只有图没文字、抬窗没反应 · Incomplete tree, image-only captures, window not raised.
+  - name: 设计说明 · How it works
+    url: https://github.com/sizhe03/dsh-appshot/blob/main/docs/DETAIL.md
+    about: 每个取舍背后的实测依据 · The measurements behind each decision.
+  - name: 安全反馈 · Security reports
+    url: https://github.com/sizhe03/dsh-appshot/security/policy
+    about: 查看私密报告方式 · Find the private reporting channel.

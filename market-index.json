@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Appshots",
+    "zh": "应用快照"
+  },
+  "description": {
+    "en": "Capture the frontmost window with its accessibility tree, straight into the DeepSeek Harness composer.",
+    "zh": "抓取前台窗口和它暴露的无障碍树，直接送进 DeepSeek Harness 输入框。"
+  },
+  "plugins": [
+    {
+      "name": "dsh-appshot",
+      "title": {
+        "en": "Appshots",
+        "zh": "应用快照"
+      },
+      "description": {
+        "en": "Press both Ctrl keys to capture the frontmost window: the image plus the accessibility tree it exposes. Text outside the viewport included, no OCR. Not a screenshot tool.",
+        "zh": "按左右两个 Ctrl，抓取最前面的应用窗口：画面加上它向系统暴露的无障碍树。屏幕外的文字也能读到，不需要 OCR。这不是截图工具。"
+      },
+      "author": "sizhe03",
+      "homepage": "https://github.com/sizhe03/dsh-appshot#readme",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/sizhe03/dsh-appshot"
+      },
+      "license": "MIT",
+      "keywords": [
+        "appshot",
+        "accessibility",
+        "screenshot",
+        "windows",
+        "uia"
+      ]
+    }
+  ]
+}
