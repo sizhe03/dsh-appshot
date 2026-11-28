@@ -5,8 +5,8 @@
     "zh": "应用快照"
   },
   "description": {
-    "en": "Capture the frontmost window with its accessibility tree, straight into the DeepSeek Harness composer.",
-    "zh": "抓取前台窗口和它暴露的无障碍树，直接送进 DeepSeek Harness 输入框。"
+    "en": "Capture the frontmost window with the accessibility tree it exposes, straight into the DeepSeek Harness composer.",
+    "zh": "抓取最前面的应用窗口和它向系统暴露的无障碍树，直接送进 DeepSeek Harness 输入框。"
   },
   "plugins": [
     {
@@ -16,8 +16,8 @@
         "zh": "应用快照"
       },
       "description": {
-        "en": "Press both Ctrl keys to capture the frontmost window: the image plus the accessibility tree it exposes. Text outside the viewport included, no OCR. Not a screenshot tool.",
-        "zh": "按左右两个 Ctrl，抓取最前面的应用窗口：画面加上它向系统暴露的无障碍树。屏幕外的文字也能读到，不需要 OCR。这不是截图工具。"
+        "en": "Press both Ctrl keys to capture the frontmost window: the image plus the accessibility tree it exposes. Text outside the viewport included, no OCR. Not a screenshot tool — an app that exposes no accessibility information degrades to an image.",
+        "zh": "按左右两个 Ctrl，抓取最前面的应用窗口：画面加上它向系统暴露的无障碍树。屏幕外的文字也能读到，不需要 OCR。这不是截图工具——应用若不暴露无障碍信息，会退化为只给图。"
       },
       "author": "sizhe03",
       "homepage": "https://github.com/sizhe03/dsh-appshot#readme",
@@ -25,14 +25,37 @@
         "type": "git",
         "url": "https://github.com/sizhe03/dsh-appshot"
       },
-      "license": "MIT",
-      "keywords": [
-        "appshot",
-        "accessibility",
-        "screenshot",
-        "windows",
-        "uia"
-      ]
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1795864512,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.1.1",
+          "publishTimestamp": 1795865628,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.1.2",
+          "publishTimestamp": 1795866390,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.1.3",
+          "publishTimestamp": 1795866656,
+          "source": {
+            "type": "npm"
+          }
+        }
+      ],
+      "icon": "./assets/icon-180.png"
     }
   ]
 }
