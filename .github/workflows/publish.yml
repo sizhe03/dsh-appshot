@@ -250,6 +250,21 @@ jobs:
           fi
           echo "no npm write credential in the environment"
 
+      - name: Show whether the OIDC endpoint is available
+        # npm only attempts the OIDC exchange when these two variables exist, and
+        # they only exist when `id-token: write` actually took effect. Printing
+        # the names (never the values) tells a permissions problem apart from a
+        # trusted-publisher problem, which look identical from the npm error.
+        run: |
+          for NAME in ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN; do
+            if [ -n "${!NAME}" ]; then
+              echo "$NAME: present"
+            else
+              echo "::error::$NAME is missing; id-token: write did not take effect"
+            fi
+          done
+          echo "runner: ${RUNNER_OS} / ${GITHUB_WORKFLOW_REF}"
+
       - name: Publish the rehearsal build
         # `--tag oidc-test` keeps it away from `latest`. --provenance is what
         # records that the artifact came from this workflow, and it is only
