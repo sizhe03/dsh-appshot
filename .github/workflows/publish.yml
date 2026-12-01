@@ -98,9 +98,13 @@ jobs:
             const fs = require("node:fs");
             const path = require("node:path");
             const md = fs.readFileSync("README.md", "utf8");
-            const refs = [...md.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map((m) => m[1]);
+            // Badge images point at shields.io and similar hosts; they are not
+            // files in this repository and must not be existence-checked.
+            const refs = [...md.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)]
+              .map((m) => m[1])
+              .filter((ref) => !/^https?:/iu.test(ref));
             if (refs.length === 0) {
-              console.error("README has no images; the marketplace card looks broken");
+              console.error("README has no local images; the marketplace card looks broken");
               process.exit(1);
             }
             for (const ref of refs) {
