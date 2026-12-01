@@ -90,7 +90,7 @@ The signal is **whether the UIA walk finished**, not the node count. A window cl
 
 **Incomplete on the first capture after DSH starts.** Electron keeps its tree dormant until first requested. The official implementation behaves the same way.
 
-**`ID:` on Qt apps is a class path**, hundreds of characters, repeated on hundreds of nodes. Truncated to 80 characters with `[truncated]`.
+**`ID:` on Qt apps can be a long class path**. When the same long value repeats and a lookup table saves space, each node carries an `ID-ref:` pointing to the complete ID. Other long IDs show their first 80 characters and `[truncated]`.
 
 ## Privacy
 

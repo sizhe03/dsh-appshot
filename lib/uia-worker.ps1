@@ -223,6 +223,92 @@ public static class DshUiaExtractor {
         sb.Append('"');
     }
 
+    internal sealed class AutomationIdOutput {
+        private const int InlineLimit = 80;
+        private const string Truncated = "... [truncated]";
+        private const string TableHeader = "\n\nAutomationId table (ID-ref -> full ID):";
+
+        private struct Occurrence {
+            internal int Start;
+            internal int Length;
+            internal string RawId;
+        }
+
+        private readonly StringBuilder tree;
+        private readonly List<Occurrence> longIds = new List<Occurrence>();
+
+        internal AutomationIdOutput(StringBuilder tree) {
+            this.tree = tree;
+        }
+
+        internal void Append(string rawId) {
+            string display = CleanSingleLine(rawId, 4096);
+            if (display.Length == 0) return;
+            int start = tree.Length;
+            tree.Append(" ID: ");
+            if (display.Length <= InlineLimit) {
+                tree.Append(display);
+                return;
+            }
+            tree.Append(display, 0, InlineLimit);
+            tree.Append(Truncated);
+            longIds.Add(new Occurrence { Start = start, Length = tree.Length - start, RawId = rawId });
+        }
+
+        internal StringBuilder Compact() {
+            if (longIds.Count < 2) return tree;
+
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (Occurrence occurrence in longIds) {
+                int count;
+                counts.TryGetValue(occurrence.RawId, out count);
+                counts[occurrence.RawId] = count + 1;
+            }
+
+            var references = new Dictionary<string, string>(StringComparer.Ordinal);
+            var table = new StringBuilder(TableHeader);
+            int savings = 0;
+            foreach (Occurrence occurrence in longIds) {
+                int count;
+                if (!counts.TryGetValue(occurrence.RawId, out count) || count < 2) continue;
+                counts.Remove(occurrence.RawId);
+
+                string number = (references.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                string reference = " ID-ref: " + number;
+                int removed = (occurrence.Length - reference.Length) * count;
+                // The full raw value cannot save space if it is already
+                // larger than the inline fields it would replace.
+                if (removed <= occurrence.RawId.Length) continue;
+
+                int before = table.Length;
+                table.Append('\n').Append(number).Append(" = ");
+                AppendJsonString(table, occurrence.RawId);
+                int saved = removed - (table.Length - before);
+                if (saved <= 0) {
+                    table.Length = before;
+                    continue;
+                }
+                references.Add(occurrence.RawId, reference);
+                savings += saved;
+            }
+            if (savings <= TableHeader.Length) return tree;
+
+            string original = tree.ToString();
+            var compact = new StringBuilder(original.Length - savings + TableHeader.Length);
+            int cursor = 0;
+            foreach (Occurrence occurrence in longIds) {
+                string reference;
+                if (!references.TryGetValue(occurrence.RawId, out reference)) continue;
+                compact.Append(original, cursor, occurrence.Start - cursor);
+                compact.Append(reference);
+                cursor = occurrence.Start + occurrence.Length;
+            }
+            compact.Append(original, cursor, original.Length - cursor);
+            compact.Append(table);
+            return compact;
+        }
+    }
+
     // ------------------------------------------------------------------
     // Engine 1: Budgeted UIA BFS
     // ------------------------------------------------------------------
@@ -253,6 +339,7 @@ public static class DshUiaExtractor {
         queue.Enqueue(new QueueNode { El = root, Depth = 0 });
 
         var textSb = new StringBuilder(16384);
+        var automationIds = new AutomationIdOutput(textSb);
         var states = new List<string>(6);
         int visited = 0;
         int emitted = 0;
@@ -363,29 +450,6 @@ public static class DshUiaExtractor {
                 if (passwordObj is bool && (bool)passwordObj) states.Add("password");
 
                 string value = string.Empty;
-                // The id is kept for every node, long ones truncated rather
-                // than dropped.
-                //
-                // Toolkits disagree about what an id is: browsers give compact
-                // selectors ("nav-bar", "movie_player"), Qt gives the widget's
-                // class chain, hundreds of characters repeated on hundreds of
-                // nodes. Dropping the class-path form was my own preference and
-                // is not what the reference does — it keeps them, shortened.
-                //
-                // Full ids on one Telegram window measured 187 000 characters,
-                // most of it repeated class names; the cap keeps the line
-                // readable while preserving the distinguishing tail.
-                string automationId = string.Empty;
-                try {
-                    object aidObj = TryGetCached(el, AutomationElement.AutomationIdProperty);
-                    if (aidObj is string && ((string)aidObj).Length > 0) {
-                        string rawId = CleanSingleLine((string)aidObj, 4096);
-                        automationId = rawId.Length <= 80
-                            ? rawId
-                            : rawId.Substring(0, 80) + "... [truncated]";
-                    }
-                } catch { }
-
                 if (sw.ElapsedMilliseconds < patternDeadline) {
                     if (ctId == EditId || ctId == DocumentId || ctId == ComboBoxId || ctId == SpinnerId) {
                         try {
@@ -529,13 +593,12 @@ public static class DshUiaExtractor {
                     textSb.Append(" Value: ");
                     textSb.Append(value);
                 }
-                if (automationId.Length > 0) {
-                    textSb.Append(" ID: ");
-                    textSb.Append(automationId);
-                }
+                automationIds.Append(TryGetCached(el, AutomationElement.AutomationIdProperty) as string);
                 emitted++;
             }
         }
+
+        textSb = automationIds.Compact();
 
         // Append the browser's own reading-order text once. MSAA callers skip
         // this because the field stays empty there.

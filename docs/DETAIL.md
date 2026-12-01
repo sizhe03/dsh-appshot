@@ -176,11 +176,11 @@ CacheRequest 只放 6 个基础属性，Pattern 单独按需探测。
 
 ## 七、AutomationId 的处理
 
-不过滤，超过 80 字符截断并标 `[truncated]`。
+短 ID 随节点输出。长 ID 先比较原始完整值，重复值在节省输出长度时写入节点列表末尾的 ID 表，节点用 `ID-ref:` 指向表项。表内的完整值以 JSON 字符串编码。其余长 ID 仍保留前 80 字符并标 `[truncated]`。
 
 浏览器给的是紧凑选择器（`nav-bar`、`movie_player`），Qt 给的是控件类名链（`class Core::Sandbox.class MainWindow...`），后面这种在一个 Telegram 窗口里有 867 个，完整输出约 187000 字符。
 
-截断后降到 112100 字符，**ID 数量一个不少**。省下的是重复的类名后缀。
+此前逐节点截断后降到约 112100 字符。许多节点仍重复同一前缀，截断后相同的前缀也可能来自不同的原始值。
 
 曾尝试按特征过滤掉类名路径，结果是 Telegram 从 900+ 个 ID 降到 6 个。这个做法无法判断「哪个 ID 是调用方真正需要的」，所以撤销。
 
@@ -237,7 +237,7 @@ Host 侧通过 `/appshot/events` 主动推送，Client 同时保留 `/appshot/pe
 | Pattern 预算 | 120ms | `uia-worker.ps1` | 超时即停止探测 |
 | 钩子消息泵 | 4ms | `hotkey-worker.js` | 低于此值无额外收益 |
 | 触发冷却 | 700ms | `index.js` | 防止长按重复触发 |
-| `AutomationId` 上限 | 80 字符 | `uia-worker.ps1` | 保留识别所需部分 |
+| 内联 `AutomationId` 上限 | 80 字符 | `uia-worker.ps1` | 重复长 ID 可查表读取完整值 |
 | 快轮询 | 120ms | `client.js` | 感知延迟上限 |
 | 空闲轮询 | 1500ms | `client.js` | 空闲时不制造流量 |
 | 「最近会话」窗口 | 60s | `client.js` | 与官方行为一致 |

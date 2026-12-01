@@ -5,18 +5,20 @@
  * - Pre-warms both the resident C# UIA worker and the PNG worker thread on boot.
  * - Caches GetAsyncKeyState FFI binding once instead of re-binding per keypress.
  * - Pushes completed snapshots immediately via SSE (/appshot/events) and serves
- *   raw binary PNGs via /appshot/image?id=... (eliminating 1500 ms polling and
- *   Base64 JSON overhead). Keeps /appshot/pending as a compatible fallback.
+ *   raw binary PNGs to the receiving client. Keeps /appshot/pending as a
+ *   fallback for clients whose event stream is disconnected.
  */
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
+import { readSettings, settingsPatch, writeSettings } from './lib/settings.js'
 
 const MAX_PENDING = 8
 const MAX_IMAGE_CACHE = 16
 
-const LOG_DIR = join(homedir(), '.dsh', 'appshot')
+const LOG_DIR = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'appshot')
 const LOG_FILE = join(LOG_DIR, 'appshot.log')
+const SETTINGS_FILE = join(LOG_DIR, 'settings.json')
 
 function log(message) {
   const line = `[${new Date().toISOString()}] ${message}\n`
@@ -29,7 +31,17 @@ function log(message) {
 }
 
 export const name = 'appshot'
-export const inject = ['webServer']
+export const inject = ['connection', 'webServer']
+
+export function appshotRequestRejection(connection, req) {
+  const address = req.socket?.remoteAddress ?? ''
+  if (address !== '::1' && !address.startsWith('127.') && !address.startsWith('::ffff:127.')) {
+    return 403
+  }
+  const admission = connection.admit(req)
+  if ('rejection' in admission) return admission.rejection
+  return admission.peer.principal.kind === 'owner' ? undefined : 403
+}
 
 /** Cached GetAsyncKeyState binding so key-release polling pays zero FFI setup. */
 let cachedGetAsyncKeyState = null
@@ -70,26 +82,16 @@ async function waitForKeyRelease(maxWaitMs = 600) {
 export async function apply(ctx, config = {}) {
   const { cooldownMs = 700 } = config
 
-  const settings = {
-    captureText: config.captureText !== false,
-    sound: config.sound !== false,
-    // Raising DSH is what makes a snapshot usable: the composer has to be in
-    // front or the user sees a sound and nothing else. It is not a preference,
-    // so it has no switch and no stored value.
-    destination: config.destination ?? 'automatic',
-    // 'ctrl-ctrl' or 'none'. Off leaves the hook installed but idle, so the
-    // setting is reversible without reloading the page.
-    hotkey: config.hotkey === 'none' ? 'none' : 'ctrl-ctrl',
-  }
+  let settings = readSettings(SETTINGS_FILE, config, log)
 
   /** Finished snapshots awaiting collection when no SSE client is attached. */
   const pending = []
 
-  /** Recent PNG buffers served directly as binary image/png. @type {Map<string, Buffer>} */
+  /** Recent PNGs and the client each was delivered to. */
   const imageCache = new Map()
 
-  /** Connected SSE response streams. @type {Set<import('node:http').ServerResponse>} */
-  const sseClients = new Set()
+  /** Connected local client streams; the first live stream receives native captures. */
+  const sseClients = new Map()
 
   let busy = false
 
@@ -143,11 +145,10 @@ export async function apply(ctx, config = {}) {
   }
 
   /** Build the JSON-serializable metadata payload for one snapshot. */
-  function buildPayload(item, { includeBase64 = false } = {}) {
-    const payload = {
+  function buildPayload(item) {
+    return {
       id: item.id,
       name: item.name,
-      textName: item.textName ?? null,
       text: item.text ?? '',
       windowTitle: item.windowTitle,
       application: item.application ?? null,
@@ -155,43 +156,38 @@ export async function apply(ctx, config = {}) {
       height: item.height,
       method: item.method,
       axNodes: item.axNodes,
+      textStatus: item.textStatus,
       elapsedMs: item.elapsedMs,
-      envelope: item.envelope,
       destination: item.destination ?? settings.destination,
+      capturedAt: item.capturedAt,
       sourceX: item.source?.left ?? null,
       sourceY: item.source?.top ?? null,
       sourceWidth: item.source?.width ?? null,
       sourceHeight: item.source?.height ?? null,
       imageUrl: '/appshot/image',
     }
-    if (includeBase64 && item.png) {
-      payload.pngBase64 = item.png.toString('base64')
-    }
-    return payload
   }
 
-  /** Push one snapshot to live SSE subscribers; returns true if at least one received it. */
+  /** Send the metadata to one live client and grant that client access to the PNG. */
   function broadcastSnapshot(item) {
-    if (sseClients.size === 0) return false
-    const frame = `event: appshot\ndata: ${JSON.stringify(buildPayload(item, { includeBase64: false }))}\n\n`
-    let delivered = false
-    for (const res of [...sseClients]) {
+    for (const [clientId, res] of sseClients) {
       if (res.writableEnded || res.destroyed) {
-        sseClients.delete(res)
+        sseClients.delete(clientId)
         continue
       }
       try {
-        res.write(frame)
-        delivered = true
+        res.write(`event: appshot\ndata: ${JSON.stringify(buildPayload(item))}\n\n`)
+        cacheImage(item, clientId)
+        return true
       } catch {
-        sseClients.delete(res)
+        sseClients.delete(clientId)
       }
     }
-    return delivered
+    return false
   }
 
-  function cacheImage(id, png) {
-    imageCache.set(id, png)
+  function cacheImage(item, clientId) {
+    imageCache.set(item.id, { png: item.png, clientId })
     while (imageCache.size > MAX_IMAGE_CACHE) {
       const oldest = imageCache.keys().next().value
       imageCache.delete(oldest)
@@ -202,16 +198,18 @@ export async function apply(ctx, config = {}) {
     if (busy) return
     if (settings.hotkey === 'none') return
     busy = true
+    const capturedAt = Date.now()
+    const { captureText, destination, sound } = settings
     void (async () => {
       try {
         const hwnd = GetForegroundWindow()
 
-        if (settings.sound) playShutter?.()
+        if (sound) playShutter?.()
 
-                let releaseCapture
+        let releaseCapture
         const captureDone = new Promise((resolve) => { releaseCapture = resolve })
 
-const raisePromise =
+        const raisePromise =
           raiseWindowFn && findDshWindow
             ? (async () => {
                 try {
@@ -236,8 +234,7 @@ const raisePromise =
               })()
             : Promise.resolve()
 
-        const shot = await takeAppshot(hwnd, { captureText: settings.captureText })
-        releaseCapture()
+        const shot = await takeAppshot(hwnd, { captureText }).finally(releaseCapture)
         if (!shot) {
           log('capture produced no snapshot')
           await raisePromise
@@ -247,10 +244,9 @@ const raisePromise =
         const item = {
           id: crypto.randomUUID(),
           ...shot,
-          destination: settings.destination,
-          at: Date.now(),
+          destination,
+          capturedAt,
         }
-        cacheImage(item.id, item.png)
 
         // Push immediately over SSE if a client is listening; otherwise queue for poll/reconnect.
         const pushed = broadcastSnapshot(item)
@@ -277,185 +273,123 @@ const raisePromise =
     })()
   }
 
-  // Route: GET /appshot/events -> SSE stream pushing snapshots with <5ms latency.
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: 'exact',
-        path: '/appshot/events',
-        handler(req, res) {
-          res.writeHead(200, {
-            'content-type': 'text/event-stream; charset=utf-8',
-            'cache-control': 'no-cache, no-transform',
-            connection: 'keep-alive',
-            'x-accel-buffering': 'no',
-          })
-          res.flushHeaders?.()
-          res.write(': connected\n\n')
-          sseClients.add(res)
+  function registerRoute(path, handler) {
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact',
+      path,
+      handler(req, res) {
+        const rejection = appshotRequestRejection(ctx.connection, req)
+        if (rejection) {
+          res.writeHead(rejection, { 'cache-control': 'no-store' })
+          res.end()
+          return
+        }
+        return handler(req, res)
+      },
+    }), `appshot: ${path}`)
+  }
 
-          // Immediately flush any queued snapshots captured while disconnected.
-          while (pending.length > 0) {
-            const item = pending.shift()
-            if (!item) break
-            try {
-              res.write(`event: appshot\ndata: ${JSON.stringify(buildPayload(item, { includeBase64: false }))}\n\n`)
-            } catch {
-              pending.unshift(item)
-              break
-            }
-          }
+  function requestClientId(req, url) {
+    const value = req.headers['x-appshot-client'] ?? url?.searchParams.get('client')
+    return typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value)
+      ? value
+      : null
+  }
 
-          const keepAlive = setInterval(() => {
-            if (res.writableEnded || res.destroyed) {
-              clearInterval(keepAlive)
-              sseClients.delete(res)
-              return
-            }
-            try {
-              res.write(': ping\n\n')
-            } catch {
-              clearInterval(keepAlive)
-              sseClients.delete(res)
-            }
-          }, 25000)
+  function reject(res, status) {
+    res.writeHead(status, { 'cache-control': 'no-store' })
+    res.end()
+  }
 
-          req.on('close', () => {
-            clearInterval(keepAlive)
-            sseClients.delete(res)
-          })
-        },
-      }),
-    'appshot: events sse route',
-  )
-  log('route registered at /appshot/events')
+  registerRoute('/appshot/events', (req, res) => {
+    if (req.method !== 'GET') return reject(res, 405)
+    const clientId = requestClientId(req, new URL(req.url, 'http://localhost'))
+    if (!clientId) return reject(res, 400)
 
-  // Route: GET /appshot/image?id=... -> raw binary PNG (zero Base64 overhead).
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: 'exact',
-        path: '/appshot/image',
-        handler(req, res) {
-          try {
-            const headerId = req.headers?.['x-appshot-id']
-            const url = new URL(req.url || '/appshot/image', 'http://localhost')
-            const id = (typeof headerId === 'string' && headerId) || url.searchParams.get('id')
-            const png = id ? imageCache.get(id) : null
-            if (!png) {
-              res.writeHead(404)
-              res.end()
-              return
-            }
-            res.writeHead(200, {
-              'content-type': 'image/png',
-              'content-length': String(png.length),
-              'cache-control': 'no-store',
-            })
-            res.end(png)
-          } catch {
-            res.writeHead(400)
-            res.end()
-          }
-        },
-      }),
-    'appshot: image route',
-  )
-  log('route registered at /appshot/image')
+    sseClients.get(clientId)?.end()
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    })
+    res.flushHeaders?.()
+    res.write(': connected\n\n')
+    sseClients.set(clientId, res)
 
-  // Route: GET /appshot/pending -> fallback poll endpoint (also carries imageUrl).
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: 'exact',
-        path: '/appshot/pending',
-        handler(req, res) {
-          const next = pending.shift()
-          if (!next) {
-            res.writeHead(204)
-            res.end()
-            return
-          }
-          const body = JSON.stringify(buildPayload(next, { includeBase64: false }))
-          res.writeHead(200, {
-            'content-type': 'application/json; charset=utf-8',
-            'cache-control': 'no-store',
-          })
-          res.end(body)
-        },
-      }),
-    'appshot: pending route',
-  )
-  log('route registered at /appshot/pending')
+    while (pending.length > 0 && broadcastSnapshot(pending[0])) pending.shift()
 
-  // Route: /appshot/settings -> GET current values, POST one change.
-  ctx.effect(() => {
-    try {
-      const dispose = ctx.webServer.register({
-        kind: 'exact',
-        path: '/appshot/settings',
-        handler(req, res) {
-          try {
-            if (req.method === 'POST') {
-              let raw = ''
-              req.on('data', (chunk) => {
-                raw += chunk
-                if (raw.length > 4096) raw = '{}'
-              })
-              req.on('error', () => {})
-              req.on('end', () => {
-                try {
-                  const patch = JSON.parse(raw || '{}')
-                  for (const key of ['captureText', 'sound']) {
-                    if (typeof patch[key] === 'boolean') settings[key] = patch[key]
-                  }
-                  if (['ctrl-ctrl', 'none'].includes(patch.hotkey)) {
-                    settings.hotkey = patch.hotkey
-                  }
-                  if (['automatic', 'current', 'new'].includes(patch.destination)) {
-                    settings.destination = patch.destination
-                  }
-                  log(`settings updated ${JSON.stringify(settings)}`)
-                } catch {}
-                res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-                res.end(JSON.stringify({ ...settings, installed: workerInstalled }))
-              })
-              return
-            }
+    const keepAlive = setInterval(() => res.write(': ping\n\n'), 25000)
+    res.on('close', () => {
+      clearInterval(keepAlive)
+      if (sseClients.get(clientId) === res) sseClients.delete(clientId)
+    })
+  })
 
-            res.writeHead(200, {
-              'content-type': 'application/json; charset=utf-8',
-              'cache-control': 'no-store',
-            })
-            res.end(
-              JSON.stringify({
-                captureText: settings.captureText,
-                sound: settings.sound,
-                destination: settings.destination,
-                hotkey: settings.hotkey,
-                installed: workerInstalled,
-              }),
-            )
-          } catch (error) {
-            log(`settings handler failed: ${error && error.message ? error.message : error}`)
-            try {
-              res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
-              res.end(JSON.stringify({ error: 'settings-unavailable', ...settings, installed: workerInstalled }))
-            } catch {}
-          }
-        },
-      })
-      log('route registered at /appshot/settings')
-      return dispose
-    } catch (error) {
-      log(`settings route FAILED: ${error && error.message ? error.message : error}`)
-      return () => {}
+  registerRoute('/appshot/image', (req, res) => {
+    if (req.method !== 'GET') return reject(res, 405)
+    const clientId = requestClientId(req)
+    const image = imageCache.get(req.headers['x-appshot-id'])
+    if (!clientId || image?.clientId !== clientId) return reject(res, 404)
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      'content-length': String(image.png.length),
+      'cache-control': 'no-store',
+    })
+    res.end(image.png)
+  })
+
+  registerRoute('/appshot/pending', (req, res) => {
+    if (req.method !== 'GET') return reject(res, 405)
+    const clientId = requestClientId(req)
+    if (!clientId) return reject(res, 400)
+    if (sseClients.size > 0 || pending.length === 0) return reject(res, 204)
+    const item = pending.shift()
+    cacheImage(item, clientId)
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    })
+    res.end(JSON.stringify(buildPayload(item)))
+  })
+
+  registerRoute('/appshot/settings', async (req, res) => {
+    if (req.method === 'POST') {
+      let size = 0
+      const chunks = []
+      for await (const chunk of req) {
+        size += chunk.length
+        if (size <= 4096) chunks.push(chunk)
+      }
+      if (size > 4096) return reject(res, 413)
+      let patch
+      try {
+        patch = settingsPatch(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      } catch {
+        return reject(res, 400)
+      }
+      if (Object.keys(patch).length === 0) return reject(res, 400)
+      try {
+        const next = { ...settings, ...patch }
+        writeSettings(SETTINGS_FILE, next)
+        settings = next
+      } catch (error) {
+        log(`settings write failed: ${error.message}`)
+        return reject(res, 500)
+      }
+    } else if (req.method !== 'GET') {
+      return reject(res, 405)
     }
-  }, 'appshot: settings route')
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    })
+    res.end(JSON.stringify({ ...settings, installed: workerInstalled }))
+  })
 
   ctx.effect(
     () => () => {
-      for (const res of sseClients) {
+      for (const res of sseClients.values()) {
         try {
           res.end()
         } catch {}

@@ -4,34 +4,24 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
 
-    /**
-     * Poll cadence, in milliseconds.
-     *
-     * The interval bounds how long a finished capture waits before the page
-     * notices it, so it adds directly to the perceived latency: an 800 ms poll
-     * made a 180 ms capture feel like a second. Short intervals are cheap
-     * while a capture is expected, so the poll starts fast and backs off when
-     * nothing is waiting — a page sitting idle for minutes must not send
-     * twenty requests a second.
-     */
-    const POLL_FAST_MS = 120
-    const POLL_IDLE_MS = 1500
-
     /** How long the fly-in takes, in milliseconds. */
     const FLY_MS = 420
 
-    /**
-     * Snapshots captured but not yet attached.
-     *
-     * The reference codec is called at send time, long after the capture, so
-     * the text has to outlive the click. Entries are dropped once the message
-     * leaves, or after this many captures, whichever comes first.
-     */
-    const pending = new Map()
-    const MAX_PENDING = 12
-
-    /** Prefix that makes an appshot reference distinguishable from other sources. */
     const REF_PREFIX = 'appshot:'
+    const ENVELOPE = /<appshot\b[\s\S]*?<\/appshot>/u
+
+    function referenceText(ref) {
+      const text = ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : ''
+      return ENVELOPE.exec(text)?.[0] === text ? text : null
+    }
+
+    function captureStatus(textStatus, method) {
+      const notices = []
+      if (textStatus === 'partial') notices.push('窗口文字不完整')
+      if (textStatus === 'unavailable' || textStatus === 'disabled') notices.push('仅截图')
+      if (method === 'screen') notices.push('屏幕回退，可能包含遮挡窗口')
+      return notices
+    }
 
     /**
      * Display label for one capture.
@@ -141,6 +131,7 @@ window.__ModuleLoader__.load({
 .dsh-appshot-dot[data-state="on"] { background: var(--dsw-alias-state-success-primary); }
 .dsh-appshot-dot[data-state="off"] { background: var(--dsw-alias-state-error-primary); }
 .dsh-appshot-dot[data-state="unknown"] { background: transparent; border: 1px solid var(--dsw-alias-label-tertiary); }
+.dsh-appshot-error { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 10000; max-width: calc(100% - 32px); padding: 10px 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 `
 
     /** @returns {() => void} disposer removing the stylesheet. */
@@ -194,11 +185,12 @@ window.__ModuleLoader__.load({
     function AppshotSettings() {
       const [state, setState] = React.useState({
         status: 'loading',
-        hotkey: 'Ctrl + Ctrl',
+        hotkey: 'ctrl-ctrl',
         sound: true,
         captureText: true,
         destination: 'automatic',
         installed: false,
+        saving: false,
         error: null,
       })
 
@@ -225,12 +217,12 @@ window.__ModuleLoader__.load({
       }, [])
 
       /**
-       * Persist one setting, reverting the optimistic change when it fails.
+       * Display one change only after the Host has saved it.
        * @param {string} key - setting name.
        * @param {unknown} value - new value.
        */
       const update = React.useCallback((key, value) => {
-        setState((prev) => ({ ...prev, [key]: value, error: null }))
+        setState((prev) => ({ ...prev, saving: true, error: null }))
         void (async () => {
           try {
             const response = await fetch('/appshot/settings', {
@@ -240,14 +232,14 @@ window.__ModuleLoader__.load({
             })
             if (!response.ok) throw new Error(String(response.status))
             const data = await response.json()
-            setState((prev) => ({ ...prev, ...data, error: null }))
+            setState((prev) => ({ ...prev, ...data, saving: false, error: null }))
           } catch {
-            setState((prev) => ({ ...prev, [key]: !value, error: '未能保存，请重试' }))
+            setState((prev) => ({ ...prev, saving: false, error: '未能保存，请重试' }))
           }
         })()
       }, [])
 
-      const disabled = state.status !== 'ready'
+      const disabled = state.status !== 'ready' || state.saving
 
       return h(
         'div',
@@ -359,7 +351,7 @@ window.__ModuleLoader__.load({
 
     return {
       name: 'appshot-client',
-      inject: ['conversation', 'sessions', 'slots', 'inputTriggers', 'uiWorkspace', 'uiConversation'],
+      inject: ['conversation', 'sessions', 'slots', 'inputTriggers', 'uiWorkspace', 'uiConversation', 'workspaces'],
 
       apply(ctx) {
         const state = {
@@ -463,15 +455,15 @@ window.__ModuleLoader__.load({
         )
 
         // ---------------------------------------------------------------
-        // Reference source: carries the accessibility tree into the prompt.
-        //
-        // The composer only sends what the draft holds, and a file attachment
-        // reaches the model as a path it must go read. A reference is the one
-        // public route that puts arbitrary text into the submitted message:
-        // `clipboardText` decides what the draft shows, `serialize` decides
-        // what the model receives. So the draft shows a short chip and the
-        // model gets the whole tree.
-        // ---------------------------------------------------------------
+        // The draft persists each reference's payload and its short display
+        // label together. Suggestions use the current draft's occurrences.
+        function draftAppshots(sessionId) {
+          const scope = ctx.sessions.scope(sessionId)
+          if (!scope) return []
+          return ctx.conversation.input.for(scope).state.getSnapshot().occurrences
+            .filter((item) => item.source === 'appshot' && referenceText(item.ref))
+        }
+
         ctx.effect(
           () =>
             ctx.inputTriggers.registerSource({
@@ -479,47 +471,40 @@ window.__ModuleLoader__.load({
               name: 'appshot',
               order: 90,
               showGroupTitle: false,
-              candidates(_session, req) {
+              async candidates(session, req) {
                 const query = String(req?.query ?? '').toLowerCase()
-                const rows = []
-                for (const [id, shot] of pending) {
-                  const label = appshotLabel(shot)
-                  if (query && !label.toLowerCase().includes(query)) continue
-                  rows.push({
-                    name: id,
-                    label,
-                    description: `${shot.width}×${shot.height}${shot.text ? '，含窗口文字' : ''}`,
-                    value: id,
-                  })
-                }
-                return Promise.resolve(rows)
+                return draftAppshots(session.sessionId)
+                  .filter((item) => item.label.toLowerCase().includes(query))
+                  .map((item) => ({
+                    name: String(item.occurrenceId),
+                    label: item.label,
+                    value: item.occurrenceId,
+                  }))
               },
-              onPick({ candidate }) {
-                const id = String(candidate?.value ?? '')
-                const shot = pending.get(id)
-                if (!shot) return undefined
+              onPick({ candidate, session }) {
+                const item = draftAppshots(session.sessionId).find((item) => item.occurrenceId === candidate.value)
+                if (!item) return undefined
                 return {
                   insert: {
                     source: 'appshot',
-                    ref: id,
-                    label: appshotLabel(shot),
+                    ref: item.ref,
+                    label: item.label,
                     appearance: 'file',
-                    clipboardText: `[${appshotLabel(shot)}]`,
+                    clipboardText: item.clipboardText,
                   },
                 }
               },
               codec: {
                 clipboardText: (ref) => {
-                  const shot = pending.get(String(ref).replace(REF_PREFIX, ''))
-                  return `[应用快照: ${shot?.windowTitle || '窗口'}]`
+                  const text = referenceText(ref)
+                  const tag = text?.slice(0, text.indexOf('>') + 1) ?? ''
+                  const title = /window-title="([^"]*)"/u.exec(tag)?.[1]
+                  return `[应用快照 · ${title || '窗口'}]`
                 },
-                serialize: (ref) => {
-                  const id = String(ref).replace(REF_PREFIX, '')
-                  const shot = pending.get(id)
-                  if (!shot) return Promise.resolve('')
-                  // Full tree, inline in the message: this is what the model
-                  // reads, and it never appears in the composer.
-                  return Promise.resolve(shot.text || '')
+                async serialize(ref) {
+                  const text = referenceText(ref)
+                  if (!text) throw new Error('这份旧快照的窗口文字不可恢复，请移除快照引用后重新抓取。')
+                  return text
                 },
               },
             }),
@@ -536,8 +521,6 @@ window.__ModuleLoader__.load({
         // `@file` references use. The claim changes only how the span looks;
         // the message still carries every line to the model.
         // ---------------------------------------------------------------
-        const ENVELOPE = /<appshot\b[\s\S]*?<\/appshot>/u
-
         /**
          * Transcript card for one envelope.
          * @param {object} props - node props supplied by the slot.
@@ -551,6 +534,10 @@ window.__ModuleLoader__.load({
           const titleMatch = /window-title="([^"]*)"/u.exec(openTag)
           const app = appMatch && appMatch[1] ? appMatch[1] : ''
           const title = titleMatch && titleMatch[1] ? titleMatch[1] : ''
+          const status = captureStatus(
+            /text-status="([^"]*)"/u.exec(openTag)?.[1],
+            /capture-method="([^"]*)"/u.exec(openTag)?.[1],
+          )
           // Application first for the same reason as the chip: it is what
           // identifies the capture, and it stays stable while the page title
           // changes.
@@ -615,7 +602,7 @@ window.__ModuleLoader__.load({
                     fontSize: '12px',
                   },
                 },
-                `${lines} 行${interactive ? (open ? ' · 收起' : ' · 展开') : ''}`,
+                `${status.length ? status.join(' · ') : `${lines} 行`}${interactive ? (open ? ' · 收起' : ' · 展开') : ''}`,
               ),
             ),
             open
@@ -680,101 +667,56 @@ window.__ModuleLoader__.load({
           'appshot: transcript node',
         )
 
-        /**
-         * Sessions that currently hold a live scope, newest first.
-         * @returns {string[]} candidate session ids.
-         */
-        function candidateSessions() {
-          try {
-            const list = ctx.sessions.list.getSnapshot()
-            const ids = Array.isArray(list?.ids) ? list.ids : []
-            return [...ids].reverse()
-          } catch {
-            return []
-          }
-        }
-
-        /**
-         * The Session whose conversation the page is currently showing.
-         *
-         * The workspace service keeps its selection private, but it persists
-         * that selection under a known storage key, so reading it here gives
-         * the actual current chat rather than a guess from list order. List
-         * order is "most recently updated", which after a new Session is
-         * created points at the new Session — using it as "current" is what
-         * made every capture open another chat.
-         *
-         * @returns {string|undefined} the current session id.
-         */
         function currentSessionId() {
-          const live = candidateSessions()
-          const isLive = (id) => id !== undefined && id !== null && live.includes(String(id))
-
           try {
             const raw = window.localStorage?.getItem('dsh.sessions.current')
-            if (raw) {
-              const parsed = JSON.parse(raw)
-              // The store persists either the value or a wrapper holding it.
-              const candidate =
-                parsed?.sessionId ??
-                parsed?.value?.sessionId ??
-                parsed?.value ??
-                parsed
-              if (typeof candidate === 'string' && isLive(candidate)) return candidate
-            }
+            const value = raw ? JSON.parse(raw) : undefined
+            const id = value?.sessionId ?? value?.value?.sessionId ?? value?.value ?? value
+            if (typeof id === 'string' && ctx.sessions.scope(id)) return id
           } catch {
-            // Fall through to the last-resort guess below.
+            // Selection may be unavailable while the Workspace view is opening.
           }
-
-          return live[0]
         }
 
-        /**
-         * When this plugin last saw each Session on screen.
-         *
-         * The catalog's `updatedAt` records when the conversation's content
-         * changed, not when the user was looking at it — a chat opened five
-         * seconds ago may have been written hours before. "Recently used" has
-         * to mean observed presence, so the switch is timestamped here.
-         *
-         * @type {Map<string, number>}
-         */
-        const seen = new Map()
+        let selectedSessionId
+        let lastActivityAt
 
-        /** Remember which Session is on screen, refreshing its timestamp. */
-        function observeCurrent() {
+        function observeCurrent(interaction = false, observedAt = Date.now()) {
           const id = currentSessionId()
-          if (id) seen.set(id, Date.now())
+          if (id !== selectedSessionId || interaction) {
+            selectedSessionId = id
+            lastActivityAt = id && (interaction || document.hasFocus()) ? observedAt : undefined
+          }
         }
 
-        /**
-         * Whether a Session was on screen within the recent-chat window.
-         * @param {string} sessionId - session identity.
-         * @returns {boolean} true when it counts as recently used.
-         */
-        function isRecent(sessionId) {
-          if (!sessionId) return false
-          const at = seen.get(sessionId)
-          return typeof at === 'number' && Date.now() - at < RECENT_CHAT_MS
+        function chooseTarget(shot) {
+          const at = shot.capturedAt || Date.now()
+          observeCurrent(false, at)
+          const sessionId = selectedSessionId
+          if (shot.destination === 'current') return { mode: 'current', sessionId }
+          if (shot.destination !== 'new' && sessionId && lastActivityAt !== undefined &&
+              at >= lastActivityAt && at - lastActivityAt < RECENT_CHAT_MS) {
+            return { mode: 'current', sessionId }
+          }
+          return { mode: 'new', sessionId }
         }
 
-        /**
-         * Where a capture should land, honouring the configured destination.
-         *
-         * The automatic rule follows the one Codex documents: keep using the
-         * current chat when it was used recently, otherwise start a new chat.
-         *
-         * @returns {{mode: 'current'|'new', sessionId?: string}} the decision.
-         */
-        function chooseTarget() {
-          const destination = state.destination || 'automatic'
-          const current = currentSessionId()
-
-          if (destination === 'current') return { mode: 'current', sessionId: current }
-          if (destination === 'new') return { mode: 'new' }
-
-          if (current && isRecent(current)) return { mode: 'current', sessionId: current }
-          return { mode: 'new' }
+        function workspaceFor(sessionId) {
+          const { items } = ctx.workspaces.list.getSnapshot()
+          const current = items.find((workspace) => workspace.sessionIds.includes(sessionId))
+          if (current) return current.workspaceId
+          const { byId } = ctx.sessions.list.getSnapshot()
+          let recent
+          let latest = -Infinity
+          for (const workspace of items) {
+            const updated = workspace.sessionIds.reduce((time, id) => Math.max(time, byId[id]?.updatedAt ?? -Infinity), -Infinity)
+            const time = updated === -Infinity ? Date.parse(workspace.createdAt) : updated
+            if (recent === undefined || time > latest) {
+              recent = workspace.workspaceId
+              latest = time
+            }
+          }
+          return recent
         }
 
         /**
@@ -911,142 +853,95 @@ window.__ModuleLoader__.load({
           if (!actx) return false
 
           const file = new File([blob], shot.name, { type: 'image/png' })
-          const animation = flyIn(shot, blob)
-
-          let input
-          let attachmentId = null
-          try {
-            const drafts = ctx.conversation.createDrafts(sessionId, [file], true)
-            if (!drafts || drafts.length === 0) {
-              animation?.cancel()
-              return false
-            }
-            input = ctx.conversation.input.for(actx)
-            if (!input.addAttachments(drafts.map((draft) => draft.id))) {
-              animation?.cancel()
-              return false
-            }
-            attachmentId = drafts[0]?.id ?? null
-          } catch {
-            animation?.cancel()
+          const input = ctx.conversation.input.for(actx)
+          const drafts = ctx.conversation.createDrafts(sessionId, [file], true)
+          if (!drafts?.length) return false
+          const ids = drafts.map((draft) => draft.id)
+          if (!input.addAttachments(ids)) {
+            ctx.conversation.releaseDraftAttachments(drafts)
             return false
           }
 
-          // The text rides in as an @ chip so the composer stays readable while
-          // the whole tree still reaches the model. A chip is an editor node,
-          // not draft text: it only appears through the scoped insert event,
-          // which needs the current draft revision and a caret span.
           if (shot.text) {
-            try {
-              pending.set(shot.id, shot)
-              while (pending.size > MAX_PENDING) {
-                const oldest = pending.keys().next().value
-                pending.delete(oldest)
-              }
-
-              const snapshot = input.state?.getSnapshot?.()
-              const draftRev = typeof snapshot?.draftRev === 'number' ? snapshot.draftRev : 0
-
-              actx.emit('slash/input-insert-reference', {
-                reference: {
-                  source: 'appshot',
-                  ref: shot.id,
-                  label: appshotLabel(shot),
-                  appearance: 'file',
-                  clipboardText: `[${appshotLabel(shot)}]`,
-                },
-                span: { start: 0, end: 0, draftRev },
-              })
-              state.inserted++
-            } catch (error) {
-              mark('chip-failed', String(error && error.message ? error.message : error))
+            const status = captureStatus(shot.textStatus, shot.method)
+            const label = [appshotLabel(shot), ...status].join(' · ')
+            const ref = {
+              source: 'appshot',
+              ref: REF_PREFIX + shot.text,
+              label,
+              appearance: 'file',
+              clipboardText: `[${label}]`,
             }
+            const { draftRev } = input.state.getSnapshot()
+            let inserted = false
+            try {
+              inserted = input.insertReference(ref, { start: 0, end: 0, draftRev })
+            } finally {
+              if (!inserted) {
+                for (const id of ids) input.removeAttachment(id)
+                ctx.conversation.releaseDraftAttachments(drafts)
+              }
+            }
+            if (!inserted) return false
+            state.inserted++
+            if (status.length > 0) input.notify('info', status.join(' · '))
           }
 
+          flyIn(shot, blob)
           state.attached++
           return true
         }
 
-        /**
-         * Fetch raw PNG bytes directly from the host (zero Base64 / JS loop),
-         * falling back to data-URL decoding if only pngBase64 is present.
-         * @param {object} shot - snapshot payload from the host.
-         * @returns {Promise<Blob>} PNG blob.
-         */
-        async function loadShotBlob(shot) {
-          if (shot.imageUrl && shot.id) {
-            const response = await fetch(shot.imageUrl, {
-              cache: 'no-store',
-              headers: { 'x-appshot-id': String(shot.id) },
-            })
-            if (response.ok) return response.blob()
+        function notifyCaptureFailure(message) {
+          const id = currentSessionId()
+          const scope = id && ctx.sessions.scope(id)
+          if (scope) {
+            ctx.conversation.input.for(scope).notify('error', message)
+            return
           }
-          if (shot.pngBase64) {
-            const response = await fetch(`data:image/png;base64,${shot.pngBase64}`)
-            return response.blob()
-          }
-          throw new Error('snapshot image unavailable')
+          const notice = document.createElement('div')
+          notice.className = 'dsh-appshot-error'
+          notice.setAttribute('role', 'alert')
+          notice.textContent = message
+          document.body.appendChild(notice)
+          setTimeout(() => notice.remove(), 5000)
         }
 
-        /**
-         * Hand one capture to the composer, honouring the destination rule.
-         * @param {object} shot - snapshot payload from the host.
-         */
-        async function attach(shot) {
+        async function attach(shot, clientId, signal) {
+          const target = chooseTarget(shot)
+          state.lastTarget = target
           try {
-            const blob = await loadShotBlob(shot)
-            mark('file', `${blob.size}B`)
+            const response = await fetch('/appshot/image', {
+              cache: 'no-store',
+              headers: { 'x-appshot-id': shot.id, 'x-appshot-client': clientId },
+              signal,
+            })
+            if (!response.ok) throw new Error('无法读取快照图片。请重新抓取。')
+            const blob = await response.blob()
+            if (signal.aborted) return
 
-            const target = chooseTarget()
-            state.lastTarget = target
-
-            if (target.mode === 'current' && target.sessionId) {
-              if (deliver(shot, blob, target.sessionId)) {
-                mark('delivered', `current ${target.sessionId}`)
-                return
-              }
-            }
-
-            // New chat: `startSession` both creates the Session and moves the
-            // UI to it, so the snapshot is visible without a second step.
-            try {
-              const list = ctx.sessions.list.getSnapshot()
-              const sessionId = target.sessionId ?? candidateSessions()[0]
-              const summary = sessionId ? list?.byId?.[sessionId] : undefined
-              const workspaceId = summary?.workspaceId ?? undefined
-
-              ctx.uiWorkspace.startSession(workspaceId)
-              mark('started-new', String(workspaceId ?? 'default'))
-
-              // The new Session appears asynchronously; probe quickly starting at 25 ms.
-              let attempts = 0
-              const tryDeliver = () => {
-                attempts++
-                const live = candidateSessions()
-                for (const id of live) {
-                  if (deliver(shot, blob, id)) {
-                    mark('delivered', `new ${id}`)
-                    return
-                  }
-                }
-                if (attempts < 60) setTimeout(tryDeliver, 40)
-                else mark('new-session-timeout')
-              }
-              setTimeout(tryDeliver, 25)
+            if (target.mode === 'current') {
+              if (!target.sessionId) throw new Error('请先打开要接收应用快照的会话。')
+              if (!deliver(shot, blob, target.sessionId)) throw new Error('当前会话暂时无法接收应用快照，请重试。')
+              mark('delivered', `current ${target.sessionId}`)
               return
-            } catch (error) {
-              mark('start-failed', String(error && error.message ? error.message : error))
             }
 
-            if (target.sessionId) {
-              deliver(shot, blob, target.sessionId)
-              mark('fallback-current')
-            } else {
-              mark('no-live-session')
-            }
+            const workspaceId = workspaceFor(target.sessionId)
+            if (!workspaceId) throw new Error('请先打开一个工作区，再抓取应用快照。')
+            let delivered = false
+            await ctx.uiWorkspace.openWorkspace(workspaceId, (sessionId) => {
+              if (signal.aborted) throw new Error('应用快照已停止。')
+              if (!deliver(shot, blob, sessionId)) throw new Error('新会话暂时无法接收应用快照，请重试。')
+              delivered = true
+              mark('delivered', `new ${sessionId}`)
+            })
+            if (!delivered && !signal.aborted) throw new Error('会话已切换，请重新抓取应用快照。')
           } catch (error) {
+            if (signal.aborted) return
             state.lastError = String(error && error.message ? error.message : error)
             mark('error', state.lastError)
+            notifyCaptureFailure(state.lastError)
           }
         }
 
@@ -1056,6 +951,10 @@ window.__ModuleLoader__.load({
           let watcher = null
           let es = null
           let sseConnected = false
+          let deliveries = Promise.resolve()
+          let polling = false
+          const lifetime = new AbortController()
+          const clientId = crypto.randomUUID()
           const seenIds = new Set()
 
           const handleShot = (shot) => {
@@ -1067,25 +966,38 @@ window.__ModuleLoader__.load({
             }
             state.hits++
             state.lastHitAt = Date.now()
-            state.destination = shot.destination || state.destination
-            void attach(shot)
+            deliveries = deliveries.then(() => {
+              if (!stopped) return attach(shot, clientId, lifetime.signal)
+            })
           }
 
           observeCurrent()
-          watcher = setInterval(observeCurrent, 2000)
+          watcher = setInterval(() => observeCurrent(), 2000)
+
+          const onInteraction = (event) => {
+            if (event.isTrusted && !['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) observeCurrent(true)
+          }
+          window.addEventListener('keydown', onInteraction, true)
+          window.addEventListener('click', onInteraction)
 
           const drainPending = async () => {
-            if (stopped) return
+            if (stopped || polling) return
+            polling = true
             state.polls++
             try {
-              while (!stopped) {
-                const response = await fetch('/appshot/pending', { cache: 'no-store' })
+              while (!stopped && !sseConnected) {
+                const response = await fetch('/appshot/pending', {
+                  cache: 'no-store',
+                  headers: { 'x-appshot-client': clientId },
+                  signal: lifetime.signal,
+                })
                 if (response.status !== 200) break
-                const shot = await response.json()
-                handleShot(shot)
+                handleShot(await response.json())
               }
             } catch (error) {
-              state.lastError = String(error && error.message ? error.message : error)
+              if (!stopped) state.lastError = String(error && error.message ? error.message : error)
+            } finally {
+              polling = false
             }
           }
 
@@ -1108,7 +1020,7 @@ window.__ModuleLoader__.load({
 
           // Primary transport: EventSource SSE (<5ms push, zero idle polling).
           if (typeof EventSource === 'function') {
-            es = new EventSource('/appshot/events')
+            es = new EventSource(`/appshot/events?client=${clientId}`)
             es.onopen = () => {
               sseConnected = true
               if (fallbackTimer) {
@@ -1136,7 +1048,10 @@ window.__ModuleLoader__.load({
 
           return () => {
             stopped = true
+            lifetime.abort()
             window.removeEventListener('focus', onFocus)
+            window.removeEventListener('keydown', onInteraction, true)
+            window.removeEventListener('click', onInteraction)
             if (es) es.close()
             if (fallbackTimer) clearTimeout(fallbackTimer)
             if (watcher) clearInterval(watcher)
