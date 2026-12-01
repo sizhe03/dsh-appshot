@@ -83,6 +83,10 @@ jobs:
             if (!pkg.license) problems.push("license missing");
             if (!pkg.files?.length) problems.push("files[] missing — the package has no allowlist");
             if (!pkg.engines?.node) problems.push("engines.node missing");
+            // The plugin calls connection.admit, which only exists in newer
+            // host releases. Declaring the floor keeps a market install from
+            // landing on a host that cannot satisfy it.
+            if (!pkg.engines?.dsh) problems.push("engines.dsh missing — the host floor is undeclared");
             for (const p of problems) console.error(`::error::${p}`);
             if (problems.length) process.exit(1);
             console.log("manifest ok:", pkg.name, pkg.version);
