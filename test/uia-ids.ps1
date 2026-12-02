@@ -22,6 +22,17 @@ public static class AppshotIdTest {
         }
         return (compact ? output.Compact() : tree).ToString();
     }
+
+    public static string FormatMetadata(string value, string name, bool password, bool link, string expansion, bool enabled) {
+        var states = new List<string>();
+        var actions = new List<string>();
+        DshUiaExtractor.AddExpansionDetails((ExpandCollapseState)Enum.Parse(typeof(ExpandCollapseState), expansion), enabled, states, actions);
+        return string.Join("|", new string[] {
+            DshUiaExtractor.ReadControlValue(value, name, password, link),
+            string.Join(", ", states.ToArray()),
+            string.Join(", ", actions.ToArray())
+        });
+    }
 }
 '@
 
@@ -36,7 +47,11 @@ Add-Type -ReferencedAssemblies $refs -TypeDefinition ($source.Groups[1].Value + 
 $cases = ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())
 $results = @(
     foreach ($case in $cases) {
-        [AppshotIdTest]::Format([string[]]$case.nodes, [string[]]$case.ids, [bool]$case.compact)
+        if ($case.expansion) {
+            [AppshotIdTest]::FormatMetadata($case.value, $case.name, $case.password, $case.link, $case.expansion, $case.enabled)
+        } else {
+            [AppshotIdTest]::Format([string[]]$case.nodes, [string[]]$case.ids, [bool]$case.compact)
+        }
     }
 )
 [Console]::WriteLine((ConvertTo-Json -InputObject $results -Compress))

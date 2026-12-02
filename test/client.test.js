@@ -167,8 +167,33 @@ test('partial text and screen fallback are visible before sending', async (t) =>
   const app = startClient(t)
   app.capture('partial', 'current', { textStatus: 'partial', method: 'screen' })
   app.capture('image-only', 'current', { textStatus: 'unavailable' })
+  app.capture('screen-only-warning', 'current', { textStatus: 'captured', method: 'screen' })
   await nextTurn()
   assert.match(app.references.get('old')[0].label, /窗口文字不完整.*屏幕回退/)
   assert.match(app.references.get('old')[1].label, /仅截图/)
   assert.match(app.notices[0].text, /可能包含遮挡窗口/)
+  assert.match(app.references.get('old')[2].label, /屏幕回退/)
+  assert.match(app.notices[2].text, /可能包含遮挡窗口/)
+})
+
+test('ordinary snapshots keep coverage details out of the composer and in the prompt', async (t) => {
+  const app = startClient(t)
+  app.capture('legacy', 'current', {
+    textStatus: 'complete',
+    windowTitle: 'Blender',
+    text: '<appshot app="Blender" text-status="complete">\nValue: text-status="complete"\n</appshot>',
+  })
+  app.capture('captured', 'current', {
+    textStatus: 'captured',
+    windowTitle: 'Blender',
+    text: '<appshot app="Blender" text-status="captured" text-coverage="unknown">\nMenu bar\n</appshot>',
+  })
+  await nextTurn()
+  const [legacy, captured] = app.references.get('old')
+  assert.equal(legacy.label, 'Blender')
+  assert.equal(captured.label, 'Blender')
+  assert.deepEqual(app.notices, [])
+  assert.equal(await app.source.codec.serialize(legacy.ref),
+    '<appshot app="Blender" text-status="captured" text-coverage="unknown">\nValue: text-status="complete"\n</appshot>')
+  assert.equal(await app.source.codec.serialize(captured.ref), captured.ref.slice('appshot:'.length))
 })

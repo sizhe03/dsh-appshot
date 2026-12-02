@@ -504,7 +504,10 @@ window.__ModuleLoader__.load({
                 async serialize(ref) {
                   const text = referenceText(ref)
                   if (!text) throw new Error('这份旧快照的窗口文字不可恢复，请移除快照引用后重新抓取。')
-                  return text
+                  return text.replace(
+                    /^(<appshot\b[^>]*?\s)text-status="complete"(?=[\s>])/u,
+                    '$1text-status="captured" text-coverage="unknown"',
+                  )
                 },
               },
             }),

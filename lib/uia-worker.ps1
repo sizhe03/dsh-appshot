@@ -33,10 +33,16 @@ public static class DshUiaExtractor {
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SendMessageTimeoutW(
@@ -71,6 +77,7 @@ public static class DshUiaExtractor {
     private const uint WM_GETOBJECT = 0x003D;
     private const uint SMTO_ABORTIFHUNG = 0x0002;
     private const uint OBJID_CLIENT_UINT = 0xFFFFFFFCu;
+    private const int DocumentTextLimit = 32768;
     private static readonly IntPtr OBJID_CLIENT_PTR = new IntPtr(-4);
     private static readonly Guid IID_IAccessible = new Guid("618736e0-3c3d-11cf-810c-00aa00389b71");
 
@@ -129,6 +136,7 @@ public static class DshUiaExtractor {
     private struct QueueNode {
         public AutomationElement El;
         public int Depth;
+        public bool InsideDocument;
     }
 
     private struct PassResult {
@@ -136,6 +144,7 @@ public static class DshUiaExtractor {
         public int Emitted;
         public int Visited;
         public bool Truncated;
+        public bool DocumentTextTruncated;
         public string Engine;
     }
 
@@ -165,6 +174,69 @@ public static class DshUiaExtractor {
             UIntPtr result;
             SendMessageTimeoutW(hwnd, WM_GETOBJECT, UIntPtr.Zero, OBJID_CLIENT_PTR, SMTO_ABORTIFHUNG, 150, out result);
         } catch { }
+    }
+
+    private static string ReadWordDocument(IntPtr hwnd, out bool truncated) {
+        truncated = false;
+        var cls = new StringBuilder(128);
+        IntPtr editor = IntPtr.Zero;
+        EnumWindowsProc callback = (child, unused) => {
+            cls.Length = 0;
+            if (GetClassNameW(child, cls, cls.Capacity) == 0 || cls.ToString() != "_WwG" || !IsWindowVisible(child)) {
+                return true;
+            }
+            editor = child;
+            return false;
+        };
+        try {
+            EnumChildWindows(hwnd, callback, IntPtr.Zero);
+            GC.KeepAlive(callback);
+            if (editor != IntPtr.Zero) {
+                var element = AutomationElement.FromHandle(editor);
+                if (element != null && element.Current.ControlType == ControlType.Document && !element.Current.IsPassword) {
+                    return ReadDocumentText(element, out truncated);
+                }
+            }
+        } catch { }
+        return string.Empty;
+    }
+
+    private static string ReadDocumentText(AutomationElement document, out bool truncated) {
+        truncated = false;
+        try {
+            object pattern;
+            if (!document.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return string.Empty;
+            var text = pattern as TextPattern;
+            if (text == null) return string.Empty;
+            string raw = text.DocumentRange.GetText(DocumentTextLimit + 1);
+            if (string.IsNullOrEmpty(raw)) return string.Empty;
+            if (raw.Length > DocumentTextLimit) {
+                truncated = true;
+                int limit = char.IsHighSurrogate(raw[DocumentTextLimit - 1]) ? DocumentTextLimit - 1 : DocumentTextLimit;
+                raw = raw.Substring(0, limit);
+            }
+
+            // Text providers use U+FFFC for embedded objects.
+            var clean = new StringBuilder(raw.Length);
+            bool lastBlank = false;
+            foreach (char ch in raw) {
+                if (ch == '\uFFFC') continue;
+                if (ch == '\n' || ch == '\r') {
+                    if (!lastBlank) clean.Append('\n');
+                    lastBlank = true;
+                    continue;
+                }
+                if (ch == ' ' || ch == '\t') {
+                    if (!lastBlank) clean.Append(' ');
+                    continue;
+                }
+                clean.Append(ch);
+                lastBlank = false;
+            }
+            return clean.ToString().Trim();
+        } catch {
+            return string.Empty;
+        }
     }
 
     private static object TryGetCached(AutomationElement el, AutomationProperty prop) {
@@ -221,6 +293,41 @@ public static class DshUiaExtractor {
             }
         }
         sb.Append('"');
+    }
+
+    internal static string ReadControlValue(string raw, string name, bool isPassword, bool isLink) {
+        if (isPassword || string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        if (isLink) {
+            // A shortened link can point somewhere else.
+            if (raw.Length > 4096 || raw.IndexOf('\r') >= 0 || raw.IndexOf('\n') >= 0) return string.Empty;
+            return raw.Trim();
+        }
+        string value = CleanSingleLine(raw, 600);
+        return string.Equals(value, name, StringComparison.Ordinal) ? string.Empty : value;
+    }
+
+    internal static void AddExpansionDetails(
+        ExpandCollapseState state, bool enabled, List<string> states, List<string> actions
+    ) {
+        if (state == ExpandCollapseState.Collapsed) {
+            states.Add("collapsed");
+            if (enabled) actions.Add("Expand");
+        } else if (state == ExpandCollapseState.Expanded) {
+            states.Add("expanded");
+            if (enabled) actions.Add("Collapse");
+        } else if (state == ExpandCollapseState.PartiallyExpanded) {
+            states.Add("partially expanded");
+            if (enabled) {
+                actions.Add("Expand");
+                actions.Add("Collapse");
+            }
+        }
+    }
+
+    private static void AppendActions(StringBuilder text, List<string> actions) {
+        if (actions.Count > 0) {
+            text.Append(" Secondary Actions: ").Append(string.Join(", ", actions.ToArray()));
+        }
     }
 
     internal sealed class AutomationIdOutput {
@@ -318,7 +425,10 @@ public static class DshUiaExtractor {
         int maxNodes,
         int maxDepth,
         int totalBudgetMs,
-        int patternBudgetMs
+        int patternBudgetMs,
+        string documentText = "",
+        bool documentTextTruncated = false,
+        bool excludeHiddenDocuments = false
     ) {
         var cond = Condition.TrueCondition;
         var cache = new CacheRequest();
@@ -328,6 +438,12 @@ public static class DshUiaExtractor {
         cache.Add(AutomationElement.IsEnabledProperty);
         cache.Add(AutomationElement.IsOffscreenProperty);
         cache.Add(AutomationElement.IsPasswordProperty);
+        // Cache properties rather than pattern objects. The latter force
+        // providers to probe every pattern on every node.
+        cache.Add(ValuePattern.ValueProperty);
+        cache.Add(ExpandCollapsePattern.ExpandCollapseStateProperty);
+        cache.Add(ScrollPattern.HorizontallyScrollableProperty);
+        cache.Add(ScrollPattern.VerticallyScrollableProperty);
         // AutomationId comes from the same single FindAll, so registering it
         // costs nothing measurable. Chromium fills it with the element's DOM id
         // ("nav-pro-link", "package-tab-readme"), which is what a caller needs
@@ -341,13 +457,12 @@ public static class DshUiaExtractor {
         var textSb = new StringBuilder(16384);
         var automationIds = new AutomationIdOutput(textSb);
         var states = new List<string>(6);
+        var actions = new List<string>(4);
         int visited = 0;
         int emitted = 0;
         bool truncated = false;
         long totalDeadline = sw.ElapsedMilliseconds + totalBudgetMs;
         long patternDeadline = sw.ElapsedMilliseconds + patternBudgetMs;
-        // Filled by TextPattern on the Document node, appended once at the end.
-        string documentText = string.Empty;
 
         while (queue.Count > 0) {
             if (visited >= maxNodes || sw.ElapsedMilliseconds >= totalDeadline) {
@@ -389,6 +504,10 @@ public static class DshUiaExtractor {
                 string name = CleanSingleLine(TryGetCached(el, AutomationElement.NameProperty) as string, 600);
                 ControlType ct = TryGetCached(el, AutomationElement.ControlTypeProperty) as ControlType;
                 int ctId = ct != null ? ct.Id : -1;
+                bool offscreen = object.Equals(TryGetCached(el, AutomationElement.IsOffscreenProperty), true);
+                // Firefox includes the documents of inactive tabs in the same
+                // window tree. Keep offscreen content inside the active document.
+                if (excludeHiddenDocuments && offscreen && ctId == DocumentId && !current.InsideDocument) continue;
 
                 // A node with neither a name nor a value tells the reader
                 // nothing: Chromium emits dozens of empty Alerts and unlabeled
@@ -413,7 +532,9 @@ public static class DshUiaExtractor {
                 // is where the budget pressure actually came from.
                 bool descend = childDepth < maxDepth && !LeafTypes.Contains(ctId);
                 if (descend) {
-                    queue.Enqueue(new QueueNode { El = el, Depth = childDepth });
+                    queue.Enqueue(new QueueNode {
+                        El = el, Depth = childDepth, InsideDocument = current.InsideDocument || ctId == DocumentId
+                    });
                 }
 
                 string kind = TryGetCached(el, AutomationElement.LocalizedControlTypeProperty) as string;
@@ -427,31 +548,44 @@ public static class DshUiaExtractor {
                     }
                 }
 
-                // An unnamed node contributes nothing except the fact that it
-                // exists. Chromium emits hundreds of those: measured on a
-                // YouTube watch page, 190 empty Groups, 52 offscreen Groups and
-                // 33 empty Text nodes, against 236 named lines. Keeping group
-                // boundaries "for structure" cost 54% of the transcript for no
-                // information, so the only unnamed node worth a line is the
-                // Document itself, which marks where page content begins.
-                if (name.Length == 0 && ctId != DocumentId) {
-                    continue;
-                }
-
                 states.Clear();
+                actions.Clear();
 
                 object enabledObj = TryGetCached(el, AutomationElement.IsEnabledProperty);
-                if (enabledObj is bool && !(bool)enabledObj) states.Add("disabled");
+                bool enabled = !(enabledObj is bool) || (bool)enabledObj;
+                if (!enabled) states.Add("disabled");
 
-                object offscreenObj = TryGetCached(el, AutomationElement.IsOffscreenProperty);
-                if (offscreenObj is bool && (bool)offscreenObj) states.Add("offscreen");
+                if (offscreen) states.Add("offscreen");
 
                 object passwordObj = TryGetCached(el, AutomationElement.IsPasswordProperty);
-                if (passwordObj is bool && (bool)passwordObj) states.Add("password");
+                bool isPassword = passwordObj is bool && (bool)passwordObj;
+                if (isPassword) states.Add("password");
 
-                string value = string.Empty;
+                object expansion = TryGetCached(el, ExpandCollapsePattern.ExpandCollapseStateProperty);
+                bool hasExpansion = expansion is ExpandCollapseState || expansion is int;
+                if (hasExpansion) {
+                    var state = expansion is int ? (ExpandCollapseState)(int)expansion : (ExpandCollapseState)expansion;
+                    AddExpansionDetails(state, enabled, states, actions);
+                }
+                if (enabled) {
+                    if (object.Equals(TryGetCached(el, ScrollPattern.HorizontallyScrollableProperty), true)) {
+                        actions.Add("Scroll Left");
+                        actions.Add("Scroll Right");
+                    }
+                    if (object.Equals(TryGetCached(el, ScrollPattern.VerticallyScrollableProperty), true)) {
+                        actions.Add("Scroll Up");
+                        actions.Add("Scroll Down");
+                    }
+                }
+
+                string value = ReadControlValue(
+                    TryGetCached(el, ValuePattern.ValueProperty) as string, name, isPassword, ctId == HyperlinkId
+                );
+                // Skip empty structural nodes, but retain unnamed controls
+                // that actually expose a value or an additional action.
+                if (name.Length == 0 && ctId != DocumentId && value.Length == 0 && actions.Count == 0) continue;
                 if (sw.ElapsedMilliseconds < patternDeadline) {
-                    if (ctId == EditId || ctId == DocumentId || ctId == ComboBoxId || ctId == SpinnerId) {
+                    if (!isPassword && (ctId == EditId || ctId == DocumentId || ctId == ComboBoxId || ctId == SpinnerId)) {
                         try {
                             object vpObj;
                             if (el.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj)) {
@@ -460,12 +594,10 @@ public static class DshUiaExtractor {
                                     if (!vp.Current.IsReadOnly) states.Add("settable, string");
                                     // The address bar and any text field carry their
                                     // content here, not in Name.
-                                    try {
-                                        string v = vp.Current.Value;
-                                        if (!string.IsNullOrEmpty(v) && !string.Equals(v, name, StringComparison.Ordinal)) {
-                                            value = v.Length > 600 ? v.Substring(0, 600) : v;
-                                        }
-                                    } catch { }
+                                    if (value.Length == 0) {
+                                        try { value = ReadControlValue(vp.Current.Value, name, false, false); }
+                                        catch { }
+                                    }
                                 }
                             }
                         } catch { }
@@ -474,7 +606,7 @@ public static class DshUiaExtractor {
                     // RangeValuePattern. A page has a handful at most, so probing
                     // them costs nothing measurable while giving the transcript the
                     // player position and volume.
-                    if (ctId == SliderId || ctId == ProgressBarId) {
+                    if (!isPassword && (ctId == SliderId || ctId == ProgressBarId)) {
                         try {
                             object rvObj;
                             if (el.TryGetCurrentPattern(RangeValuePattern.Pattern, out rvObj)) {
@@ -496,7 +628,7 @@ public static class DshUiaExtractor {
                                     if (vp2 != null) {
                                         try {
                                             string vs = vp2.Current.Value;
-                                            if (!string.IsNullOrEmpty(vs)) value = vs;
+                                            value = ReadControlValue(vs, name, false, false);
                                         } catch { }
                                     }
                                 }
@@ -507,47 +639,16 @@ public static class DshUiaExtractor {
                     // reading-order text: title, description, comments and the
                     // recommendation list, all contiguous. Reading it per node
                     // would be thousands of calls; the document node appears once.
-                    if (ctId == DocumentId && documentText.Length == 0) {
-                        try {
-                            object tpObj;
-                            if (el.TryGetCurrentPattern(TextPattern.Pattern, out tpObj)) {
-                                var tp = tpObj as TextPattern;
-                                if (tp != null) {
-                                    string dt = tp.DocumentRange.GetText(16000);
-                                    if (!string.IsNullOrEmpty(dt)) {
-                                        // Chromium represents inline images with U+FFFC.
-                                        // Kept, they produce long runs of invisible
-                                        // filler that make the text hard to read.
-                                        var clean = new StringBuilder(dt.Length);
-                                        bool lastBlank = false;
-                                        foreach (char ch in dt) {
-                                            if (ch == '\uFFFC') continue;
-                                            if (ch == '\n' || ch == '\r') {
-                                                if (!lastBlank) { clean.Append('\n'); lastBlank = true; }
-                                                continue;
-                                            }
-                                            if (ch == ' ' || ch == '\t') {
-                                                if (!lastBlank) { clean.Append(' '); }
-                                                continue;
-                                            }
-                                            clean.Append(ch);
-                                            lastBlank = false;
-                                        }
-                                        documentText = clean.ToString().Trim();
-                                    }
-                                }
-                            }
-                        } catch { }
+                    if (!isPassword && ctId == DocumentId && documentText.Length == 0 && !documentTextTruncated) {
+                        documentText = ReadDocumentText(el, out documentTextTruncated);
                     }
-                    if (ctId == ComboBoxId || ctId == TreeItemId || ctId == MenuItemId) {
+                    if (!hasExpansion && (ctId == ComboBoxId || ctId == TreeItemId || ctId == MenuItemId)) {
                         try {
                             object epObj;
                             if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out epObj)) {
                                 var ep = epObj as ExpandCollapsePattern;
                                 if (ep != null) {
-                                    var es = ep.Current.ExpandCollapseState;
-                                    if (es == ExpandCollapseState.Collapsed) states.Add("collapsed");
-                                    else if (es == ExpandCollapseState.Expanded) states.Add("expanded");
+                                    AddExpansionDetails(ep.Current.ExpandCollapseState, enabled, states, actions);
                                 }
                             }
                         } catch { }
@@ -569,10 +670,11 @@ public static class DshUiaExtractor {
                 // anything is appended: writing first and testing afterwards
                 // leaves the line in the buffer.
                 bool staticTextInsideDocument = documentText.Length > 0
-                    && current.Depth > 0
+                    && !documentTextTruncated
+                    && current.InsideDocument
                     && ctId == TextId
                     && !interactiveRole;
-                if (staticTextInsideDocument) continue;
+                if (staticTextInsideDocument && value.Length == 0 && actions.Count == 0) continue;
 
                 if (emitted > 0) textSb.Append('\n');
                 if (indentSpaces > 0) textSb.Append(' ', indentSpaces);
@@ -593,6 +695,7 @@ public static class DshUiaExtractor {
                     textSb.Append(" Value: ");
                     textSb.Append(value);
                 }
+                AppendActions(textSb, actions);
                 automationIds.Append(TryGetCached(el, AutomationElement.AutomationIdProperty) as string);
                 emitted++;
             }
@@ -600,8 +703,7 @@ public static class DshUiaExtractor {
 
         textSb = automationIds.Compact();
 
-        // Append the browser's own reading-order text once. MSAA callers skip
-        // this because the field stays empty there.
+        // Append reading-order text once.
         if (documentText.Length > 0) {
             textSb.Append("\n\nDocument text:\n");
             textSb.Append(documentText);
@@ -612,6 +714,7 @@ public static class DshUiaExtractor {
             Emitted = emitted,
             Visited = visited,
             Truncated = truncated,
+            DocumentTextTruncated = documentTextTruncated,
             Engine = "uia"
         };
     }
@@ -689,7 +792,7 @@ public static class DshUiaExtractor {
         string value
     ) {
         bool hasName = name.Length > 0;
-        bool hasVal = value.Length > 0 && !string.Equals(value, name, StringComparison.Ordinal);
+        bool hasVal = value.Length > 0 && (roleInt == 0x1E || !string.Equals(value, name, StringComparison.Ordinal));
 
         if (!hasName && !hasVal && IsMsaaStructuralRole(roleInt)) return;
 
@@ -722,9 +825,15 @@ public static class DshUiaExtractor {
             textSb.Append(name);
         }
         if (hasVal) {
-            textSb.Append(" [");
-            textSb.Append(value);
-            textSb.Append(']');
+            if (roleInt == 0x1E) {
+                textSb.Append(" Value: ").Append(value);
+            } else {
+                textSb.Append(" [").Append(value).Append(']');
+            }
+        }
+        if ((stateFlags & STATE_UNAVAILABLE) == 0) {
+            if ((stateFlags & STATE_COLLAPSED) != 0) textSb.Append(" Secondary Actions: Expand");
+            else if ((stateFlags & STATE_EXPANDED) != 0) textSb.Append(" Secondary Actions: Collapse");
         }
         emitted++;
     }
@@ -826,8 +935,8 @@ public static class DshUiaExtractor {
         try { name = CleanSingleLine(MsaaStrProp(accObject, "accName", 0), 600); } catch { }
 
         string val = string.Empty;
-        if (roleInt == 0x2A || roleInt == 0x1E || roleInt == 0x2E || roleInt == 0x0F) {
-            try { val = CleanSingleLine(MsaaStrProp(accObject, "accValue", 0), 300); } catch { }
+        if ((stateFlags & STATE_PROTECTED) == 0) {
+            val = ReadMsaaValue(accObject, 0, roleInt);
         }
 
         AppendMsaaLine(textSb, states, ref emitted, depth, roleName, roleInt, stateFlags, name, val);
@@ -881,13 +990,23 @@ public static class DshUiaExtractor {
                 try { cName = CleanSingleLine(MsaaStrProp(accObject, "accName", cid), 600); } catch { }
 
                 string cVal = string.Empty;
-                if (cRoleInt == 0x2A || cRoleInt == 0x1E || cRoleInt == 0x2E) {
-                    try { cVal = CleanSingleLine(MsaaStrProp(accObject, "accValue", cid), 300); } catch { }
+                if ((cState & STATE_PROTECTED) == 0) {
+                    cVal = ReadMsaaValue(accObject, cid, cRoleInt);
                 }
 
                 AppendMsaaLine(textSb, states, ref emitted, depth + 1, cRole, cRoleInt, cState, cName, cVal);
             }
         }
+    }
+
+    private static string ReadMsaaValue(object target, int childId, int role) {
+        if (role != 0x2A && role != 0x1E && role != 0x2E && (role != 0x0F || childId != 0)) {
+            return string.Empty;
+        }
+        string value = MsaaStrProp(target, "accValue", childId);
+        return role == 0x1E
+            ? ReadControlValue(value, string.Empty, false, true)
+            : CleanSingleLine(value, 300);
     }
 
     private static PassResult RunMsaaPass(List<IntPtr> targets, Stopwatch sw, int maxNodes, int totalBudgetMs) {
@@ -927,13 +1046,31 @@ public static class DshUiaExtractor {
         };
     }
 
-    public static string ExtractJson(long hwndLong, int maxNodes, int totalBudgetMs, int patternBudgetMs) {
+    public static string ExtractJson(
+        long hwndLong, int maxNodes, int totalBudgetMs, int patternBudgetMs, bool backgroundMsaaOnly
+    ) {
         var sw = Stopwatch.StartNew();
         IntPtr hwnd = new IntPtr(hwndLong);
 
         List<IntPtr> renderChildren = FindRenderChildWindows(hwnd);
 
+        if (backgroundMsaaOnly) {
+            PassResult background = new PassResult { Text = string.Empty, Engine = "msaa" };
+            if (renderChildren.Count == 0 && GetForegroundWindow() != hwnd) {
+                background = RunMsaaPass(new List<IntPtr> { hwnd }, sw, maxNodes, totalBudgetMs);
+            }
+            return EncodePass(background, sw);
+        }
+
         // Step 1: Fast budgeted UIA pass.
+        // Word exposes a document provider independently of its ribbon. The
+        // ribbon can spend the pattern budget before BFS reaches the editor.
+        var cls = new StringBuilder(128);
+        GetClassNameW(hwnd, cls, cls.Capacity);
+        string windowClass = cls.ToString();
+        bool documentTextTruncated = false;
+        string documentText = windowClass == "OpusApp" ? ReadWordDocument(hwnd, out documentTextTruncated) : string.Empty;
+        bool firefox = windowClass == "MozillaWindowClass";
         PassResult best = new PassResult { Text = string.Empty, Emitted = 0, Visited = 0, Truncated = false, Engine = "uia" };
         AutomationElement root = null;
         try {
@@ -956,10 +1093,13 @@ public static class DshUiaExtractor {
                 foreach (IntPtr target in renderChildren) {
                     try { WakeChromiumAccessibility(target); } catch { }
                 }
-            } else {
+            } else if (documentText.Length == 0) {
                 try { WakeChromiumAccessibility(hwnd); } catch { }
             }
-            best = RunUiaPass(root, sw, maxNodes, 32, totalBudgetMs, patternBudgetMs);
+            best = RunUiaPass(root, sw, maxNodes, 32, totalBudgetMs, patternBudgetMs, documentText, documentTextTruncated, firefox);
+        } else if (documentText.Length > 0) {
+            best.Text = "Document text:\n" + documentText;
+            best.Truncated = true;
         }
 
 
@@ -970,7 +1110,13 @@ public static class DshUiaExtractor {
         // and menu items, while MSAA reached 164 nodes including the whole
         // conversation. Node count alone cannot tell those apart, so the
         // presence of the render widget is the signal that decides.
-        bool shouldTryMsaa = renderChildren.Count > 0 || (best.Emitted <= 2 && !best.Truncated);
+        // A timed-out UIA walk on other windows does not start a second
+        // synchronous pass. KuGou can be retried separately after it goes
+        // into the background, without holding the main UIA worker.
+        bool shouldTryMsaa = !firefox && documentText.Length == 0 && (
+            renderChildren.Count > 0
+            || (best.Emitted <= 2 && !best.Truncated)
+        );
         if (shouldTryMsaa) {
             var targets = renderChildren.Count > 0 ? renderChildren : new List<IntPtr> { hwnd };
             PassResult msaa = RunMsaaPass(targets, sw, maxNodes, totalBudgetMs);
@@ -1011,12 +1157,16 @@ public static class DshUiaExtractor {
             try {
                 root = AutomationElement.FromHandle(hwnd);
                 if (root != null) {
-                    PassResult retry = RunUiaPass(root, sw, maxNodes, 24, totalBudgetMs, patternBudgetMs);
+                    PassResult retry = RunUiaPass(root, sw, maxNodes, 24, totalBudgetMs, patternBudgetMs, documentText, documentTextTruncated, firefox);
                     if (retry.Emitted > best.Emitted) best = retry;
                 }
             } catch { }
         }
 
+        return EncodePass(best, sw);
+    }
+
+    private static string EncodePass(PassResult best, Stopwatch sw) {
         sw.Stop();
         var json = new StringBuilder(best.Text.Length + 192);
         json.Append("{\"ok\":true,\"engine\":");
@@ -1028,7 +1178,7 @@ public static class DshUiaExtractor {
         json.Append(",\"total\":");
         json.Append(best.Visited);
         json.Append(",\"truncated\":");
-        json.Append(best.Truncated ? "true" : "false");
+        json.Append(best.Truncated || best.DocumentTextTruncated ? "true" : "false");
         json.Append(",\"chars\":");
         json.Append(best.Text.Length);
         json.Append(",\"text\":");
@@ -1145,7 +1295,7 @@ function Build-PowerShellFallback($hwnd) {
     ms        = $sw.ElapsedMilliseconds
     nodes     = $emitted
     total     = $total
-    truncated = $false
+    truncated = ($total -gt $limit)
     chars     = $sb.Length
     text      = $sb.ToString().TrimEnd()
   }
@@ -1162,15 +1312,17 @@ while ($true) {
   if ($line -eq 'QUIT') { break }
 
   try {
+    $backgroundMsaaOnly = $line.StartsWith('MSAA ', [StringComparison]::Ordinal)
+    $hwndText = if ($backgroundMsaaOnly) { $line.Substring(5) } else { $line }
     if ($useCSharp) {
-      # Budget sized so a slow provider cannot outlast the caller's request
-# timeout in uia.js (1500 ms). Measured: UIA-readable pages finish in
-# 192-320 ms, and WorkBuddy's MSAA tree fits inside this envelope.
-$json = [DshUiaExtractor]::ExtractJson([long]$line, 2500, 450, 120)
+      # The host watchdog in uia.js also bounds calls blocked inside a provider.
+      $json = [DshUiaExtractor]::ExtractJson([long]$hwndText, 2500, 450, 120, $backgroundMsaaOnly)
       [Console]::Out.WriteLine($json)
       [Console]::Out.Flush()
+    } elseif ($backgroundMsaaOnly) {
+      Write-Reply @{ ok = $false; error = 'msaa-unavailable' }
     } else {
-      $reply = Build-PowerShellFallback ([IntPtr][long]$line)
+      $reply = Build-PowerShellFallback ([IntPtr][long]$hwndText)
       if ($null -eq $reply) { Write-Reply @{ ok = $false; error = 'no-element' } }
       else { Write-Reply $reply }
     }

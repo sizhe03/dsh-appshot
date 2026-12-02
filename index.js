@@ -214,12 +214,10 @@ export async function apply(ctx, config = {}) {
             ? (async () => {
                 try {
                   const dsh = findDshWindow()
-                  if (!dsh) return
+                  if (!dsh) return false
                   await waitForKeyRelease()
-                  // Raising DSH demotes the target window, and Chromium
-                  // destroys its accessibility provider once it is no longer
-                  // foreground. The capture must finish first or the tree read
-                  // returns almost nothing.
+                  // Most targets, especially Chromium, need to stay in the
+                  // foreground until their accessibility text has been read.
                   await captureDone
                   const result = raiseWindowFn(dsh)
                   log(`raised dsh raised=${result.raised} wasMinimised=${result.wasMinimised}`)
@@ -227,14 +225,23 @@ export async function apply(ctx, config = {}) {
                     await new Promise((resolve) => setTimeout(resolve, 80))
                     const retry = raiseWindowFn(dsh)
                     log(`raise retry raised=${retry.raised}`)
+                    return retry.raised
                   }
+                  return true
                 } catch (error) {
                   log(`raise failed: ${error && error.message ? error.message : error}`)
+                  return false
                 }
               })()
-            : Promise.resolve()
+            : null
 
-        const shot = await takeAppshot(hwnd, { captureText }).finally(releaseCapture)
+        const shot = await takeAppshot(hwnd, {
+          captureText,
+          moveToBackground: raisePromise && (() => {
+            releaseCapture()
+            return raisePromise
+          }),
+        }).finally(releaseCapture)
         if (!shot) {
           log('capture produced no snapshot')
           await raisePromise

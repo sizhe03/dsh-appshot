@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { appshotRequestRejection } from '../index.js'
-import { buildAppshotEnvelope } from '../lib/appshot.js'
+import { appshotTextStatus, buildAppshotEnvelope } from '../lib/appshot.js'
 import { readSettings, settingsPatch, writeSettings } from '../lib/settings.js'
 
 test('saved Off and privacy preferences survive reload and later saves', async (t) => {
@@ -43,4 +43,18 @@ test('image-only and partial capture metadata can accompany the image', () => {
   const partial = buildAppshotEnvelope({ appName: 'sample', axText: 'One node', textStatus: 'partial' })
   assert.match(partial, /text-status="partial"/)
   assert.match(partial, /One node/)
+})
+
+test('text received without a truncation flag makes no claim about window coverage', () => {
+  for (const nodes of [6, 26, 600]) {
+    const tree = { text: 'Title bar\nMenu bar', nodes, truncated: false }
+    const textStatus = appshotTextStatus(true, tree)
+    const envelope = buildAppshotEnvelope({ appName: 'sample', axText: tree.text, textStatus })
+    assert.equal(textStatus, 'captured')
+    assert.match(envelope, /text-status="captured" text-coverage="unknown"/)
+    assert.match(envelope, /Title bar\nMenu bar/)
+  }
+  assert.equal(appshotTextStatus(true, { text: 'Title bar', truncated: true }), 'partial')
+  assert.equal(appshotTextStatus(true, { text: '  ', truncated: true }), 'unavailable')
+  assert.equal(appshotTextStatus(false, { text: 'Title bar', truncated: false }), 'disabled')
 })
