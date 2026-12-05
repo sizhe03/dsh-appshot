@@ -1,6 +1,6 @@
 # Appshots for DeepSeek Harness
 
-**Bring the window in front of you into a DeepSeek Harness chat.** On Windows, press both Ctrl keys together to add a window image and the text its app exposes to your DSH draft. Use the capture to ask about a document, an error, or an interface.
+**A screenshot shows what’s on screen. An appshot can also read text outside the visible area.** On Windows, press both Ctrl keys together to add the current window image and the text its app exposes to your DSH draft. When the app exposes it through Windows accessibility, DSH can read paragraphs farther down the same page or ones you’ve already scrolled past.
 
 [Install](#install) · [Examples](#examples) · [Capture coverage](#capture-coverage) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
@@ -18,9 +18,9 @@ In **Settings → Appshots**, you can turn off the shortcut, shutter sound, or t
 
 ### Telegram public channel
 
-![Appshots capture of a public update in the official Telegram News channel](docs/example-telegram.png)
+![Public Telegram post with the article illustration partly visible and its summary below the screen](docs/example-telegram.png)
 
-Ask DSH “What does this update cover, and where can I read more?” The capture includes the post text and the linked article’s address. This example uses the public web preview without an account. [Public post](https://t.me/s/telegram/449)
+The image shows the top of the post and part of its illustration. **The same appshot reads the offscreen link preview summary**, which mentions Apple Watch and Android smartwatches. You can ask DSH “Which watches does this update support?” This example uses the public web preview without an account. [Public post](https://t.me/s/telegram/449)
 
 ### Microsoft Paint
 
