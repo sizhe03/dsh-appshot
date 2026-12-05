@@ -16,9 +16,9 @@ In **Settings → Appshots**, you can turn off the shortcut, shutter sound, or t
 
 ## Example capture
 
-![Actual Appshots image of a demo documentation window](docs/example-appshot.png)
+![Appshots capture of a fictional demo file in Windows Notepad](docs/example-appshot.png)
 
-This capture shows the visible page. Its text also includes the destination of the **Keyboard reference** link and the **Offline setup** heading below the visible area. You could ask DSH to list the setup steps and include the keyboard reference link.
+This is a fictional handoff note opened in Windows Notepad. The image shows the top of the file, and the captured text includes the **FINAL ACCEPTANCE NOTE** below the visible area. You could ask DSH what remains to be checked and what the final note says.
 
 | Image | Available text |
 | --- | --- |

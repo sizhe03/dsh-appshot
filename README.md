@@ -16,9 +16,9 @@
 
 ## 一张快照的示例
 
-![用应用快照抓取演示文档的实际画面](docs/example-appshot.png)
+![应用快照抓取 Windows 记事本中的虚构演示文件](docs/example-appshot.png)
 
-这张快照拍下了文档的可见窗口。文字部分还提供了 **Keyboard reference** 链接的目标地址，以及截图下方的 **Offline setup** 标题。可以直接问 DSH「这页有哪些操作步骤？也把键盘参考页的链接列出来」。
+这是 Windows 记事本里的一份虚构交接单。图片保留了窗口上半部分，文字还读到了屏幕外的 **FINAL ACCEPTANCE NOTE**。可以直接问 DSH「还有哪一项没核对？文档末尾的验收说明写了什么？」
 
 | 画面 | 可用文字 |
 | --- | --- |
