@@ -2,7 +2,7 @@
 
 **Bring the window in front of you into a DeepSeek Harness chat.** On Windows, press both Ctrl keys together to add a window image and the text its app exposes to your DSH draft. Use the capture to ask about a document, an error, or an interface.
 
-[Install](#install) · [Capture coverage](#capture-coverage) · [Changelog](CHANGELOG.md) · [中文](README.md)
+[Install](#install) · [Examples](#examples) · [Capture coverage](#capture-coverage) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
 ## Install
 
@@ -14,16 +14,19 @@ In DSH for Windows, search the plugin marketplace for **应用快照 (Appshots)*
 
 In **Settings → Appshots**, you can turn off the shortcut, shutter sound, or text capture. You can also send drafts to the current chat, a new chat, or let DSH choose based on recent chat activity. The image and text can be removed separately from the draft.
 
-## Example capture
+## Examples
 
-![Appshots capture of a fictional demo file in Windows Notepad](docs/example-appshot.png)
+### Telegram public channel
 
-This is a fictional handoff note opened in Windows Notepad. The image shows the top of the file, and the captured text includes the **FINAL ACCEPTANCE NOTE** below the visible area. You could ask DSH what remains to be checked and what the final note says.
+![Appshots capture of a public update in the official Telegram News channel](docs/example-telegram.png)
 
-| Image | Available text |
-| --- | --- |
-| Shows layout, colors, canvases, and error dialogs | Carries the body text, link destinations, control values, and actions exposed by the app |
-| Uses visible window bounds and physical pixels | May include text beyond the visible scroll area |
+Ask DSH “What does this update cover, and where can I read more?” The capture includes the post text and the linked article’s address. This example uses the public web preview without an account. [Public post](https://t.me/s/telegram/449)
+
+### Microsoft Paint
+
+![Microsoft Paint showing mountains, the sun, and a red-roofed house](docs/example-appshot.png)
+
+Ask “Where is the house with the red roof?” The window image shows the colors, positions, and drawing.
 
 ## Capture coverage
 
