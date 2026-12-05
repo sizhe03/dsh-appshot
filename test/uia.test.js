@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events'
 import { syncBuiltinESMExports } from 'node:module'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { UiaWorker } from '../lib/uia.js'
 
 test('UIA worker recovers queued captures and cancels pending startup on disposal', async (t) => {
@@ -63,4 +64,30 @@ test('UIA worker recovers queued captures and cancels pending startup on disposa
     assert.equal((await normal).text, 'normal')
     assert.equal((await background).text, 'background')
   })
+})
+
+test('PowerShell worker accepts either decimal representation of a window handle', {
+  skip: process.platform !== 'win32',
+}, () => {
+  // -1 is a Win32 z-order constant, not a live application window.
+  const signed = -1n
+  const unsigned = BigInt.asUintN(64, signed)
+  const worker = childProcess.spawnSync('powershell.exe', [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', fileURLToPath(new URL('../lib/uia-worker.ps1', import.meta.url)),
+  ], {
+    input: `${unsigned + 1n}\n${signed}\n${unsigned}\nMSAA ${signed}\nMSAA ${unsigned}\nQUIT\n`,
+    encoding: 'utf8',
+    timeout: 7000,
+    windowsHide: true,
+  })
+  assert.ifError(worker.error)
+  assert.equal(worker.status, 0, worker.stderr)
+  const [ready, ...lines] = worker.stdout.trim().split(/\r?\n/u)
+  assert.equal(ready, 'READY')
+  const replies = lines.map(line => JSON.parse(line))
+  assert.deepEqual(replies[0], { ok: false, error: 'invalid window handle' })
+  function comparable({ ms, ...reply }) { return reply }
+  assert.deepEqual(comparable(replies[1]), comparable(replies[2]))
+  assert.deepEqual(comparable(replies[3]), comparable(replies[4]))
 })

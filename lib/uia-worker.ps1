@@ -1314,15 +1314,26 @@ while ($true) {
   try {
     $backgroundMsaaOnly = $line.StartsWith('MSAA ', [StringComparison]::Ordinal)
     $hwndText = if ($backgroundMsaaOnly) { $line.Substring(5) } else { $line }
+    [long]$hwnd = 0
+    if (-not [long]::TryParse($hwndText, [ref]$hwnd)) {
+      # A resident older host can still send the unsigned decimal form of
+      # a sign-extended HWND. Reinterpret its bits before constructing IntPtr.
+      [UInt64]$rawHwnd = 0
+      if (-not [UInt64]::TryParse($hwndText, [ref]$rawHwnd)) {
+        Write-Reply @{ ok = $false; error = 'invalid window handle' }
+        continue
+      }
+      $hwnd = [BitConverter]::ToInt64([BitConverter]::GetBytes($rawHwnd), 0)
+    }
     if ($useCSharp) {
       # The host watchdog in uia.js also bounds calls blocked inside a provider.
-      $json = [DshUiaExtractor]::ExtractJson([long]$hwndText, 2500, 450, 120, $backgroundMsaaOnly)
+      $json = [DshUiaExtractor]::ExtractJson($hwnd, 2500, 450, 120, $backgroundMsaaOnly)
       [Console]::Out.WriteLine($json)
       [Console]::Out.Flush()
     } elseif ($backgroundMsaaOnly) {
       Write-Reply @{ ok = $false; error = 'msaa-unavailable' }
     } else {
-      $reply = Build-PowerShellFallback ([IntPtr][long]$hwndText)
+      $reply = Build-PowerShellFallback ([IntPtr]$hwnd)
       if ($null -eq $reply) { Write-Reply @{ ok = $false; error = 'no-element' } }
       else { Write-Reply $reply }
     }
