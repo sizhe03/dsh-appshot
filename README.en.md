@@ -1,107 +1,36 @@
-# Appshots · DeepSeek Harness
+# Appshots for DeepSeek Harness
 
-[![npm version](https://img.shields.io/npm/v/dsh-appshot.svg)](https://www.npmjs.com/package/dsh-appshot)
-[![npm downloads](https://img.shields.io/npm/dm/dsh-appshot.svg)](https://www.npmjs.com/package/dsh-appshot)
-[![license](https://img.shields.io/npm/l/dsh-appshot.svg)](./LICENSE)
-[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-plugin-2f6fed)](#install)
+**Bring the window in front of you into a DeepSeek Harness chat.** On Windows, press both Ctrl keys together to add a window image and the text its app exposes to your DSH draft. Use the capture to ask about a document, an error, or an interface.
 
-Press both Ctrl keys to send the frontmost window — image *and* the text it exposes — straight into the conversation.
-
-[中文](README.md) · [Install](#install) · [Usage](#usage) · [Releases](https://github.com/sizhe03/dsh-appshot/releases/latest) · [Report a problem](https://github.com/sizhe03/dsh-appshot/issues/new)
-
-**This is not a screenshot.** A screenshot has one source: pixels. Text has to be guessed back out of them with OCR, and anything OCR misses is lost.
-
-Appshots reads two independent sources: the **image** from `PrintWindow`, and the **text** from the system accessibility tree — structured data the application reports about itself.
-
-- **Text outside the viewport is included.** A long page shows a few rows; the accessibility tree holds all of it.
-- **No OCR.** No misread characters, no blurred code snippets.
-- **Structure, not a wall of text.** The model can tell a heading from a button, and knows which option is selected.
-- **Image only?** That app may not expose accessibility information (some games, canvas-rendered UIs). Appshots degrades to a screenshot there — not a bug in the plugin.
-- **Incomplete right after DSH starts?** Electron's accessibility tree stays dormant until first requested. Wait a few seconds and capture again.
-
-![Example: a GitHub repository page](docs/example-appshot.png)
-
-> Capturing a GitHub repository page. The window image is on the left; the prompt also receives the full control tree that window reported — repository name, branch, tag count, commit count, and whether each file is a directory or a file, which the image does not show.
+[Install](#install) · [Capture coverage](#capture-coverage) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
 ## Install
 
-1. Search for **应用快照 (Appshots)** in the DSH plugin marketplace and install it.
-2. Restart DSH.
-3. Bring any window forward and press both Ctrl keys.
+In DSH for Windows, search the plugin marketplace for **应用快照 (Appshots)** and restart DSH after installing or updating. The plugin requires DSH `>=0.2.2-rc.5 <0.3.0-0` and is distributed as `dsh-appshot`. [npm](https://www.npmjs.com/package/dsh-appshot)
 
-Or install from [npm](https://www.npmjs.com/package/dsh-appshot):
+1. Bring the window you want to share to the front.
+2. **Press the left and right Ctrl keys together.** DSH comes forward and adds the capture to your draft.
+3. Review the image and text, add your question, then send.
 
-```bash
-npm install dsh-appshot
-```
+In **Settings → Appshots**, you can turn off the shortcut, shutter sound, or text capture. You can also send drafts to the current chat, a new chat, or let DSH choose based on recent chat activity. The image and text can be removed separately from the draft.
 
-> A restart is required. Host-side code loads at startup.
+## Example capture
 
-## Usage
+![Actual Appshots image of a demo documentation window](docs/example-appshot.png)
 
-1. Bring the window you want to the front.
-2. Press **both Ctrl keys** (one on each side, not the same key twice).
-3. You hear a shutter, DSH comes forward, and the image plus a text chip appear in the composer.
-4. Type your question and send.
+This capture shows the visible page. Its text also includes the destination of the **Keyboard reference** link and the **Offline setup** heading below the visible area. You could ask DSH to list the setup steps and include the keyboard reference link.
 
-To drop a capture, remove the image with its **×** and the text chip with its own **×**. They are independent objects.
-
-### Shortcut
-
-Default `Ctrl + Ctrl`. Set it to **None** in settings to switch it off; changing it back does not require a restart.
-
-### Where captures go
-
-| Option | Behaviour |
+| Image | Available text |
 | --- | --- |
-| Automatic | Reuse the recent conversation, otherwise open a new one |
-| Current | Always into the current conversation |
-| New | Always open a new conversation |
+| Shows layout, colors, canvases, and error dialogs | Carries the body text, link destinations, control values, and actions exposed by the app |
+| Uses visible window bounds and physical pixels | May include text beyond the visible scroll area |
 
-Captures taken within **60 seconds** count as one reading session and land together. The window measures time spent on that window, not message activity.
+## Capture coverage
 
-### Naming
+- **Browsers and document editors** can provide the image, body text, and control information. Tested with Chrome, Edge, Firefox, Word, and Notepad.
+- **Canvases, games, and custom interfaces** may provide only menus, toolbars, or the image. Text coverage depends on the app’s accessibility support and the time available for the read.
+- **A partial-text notice** means the draft still contains the available text and image. If capture falls back to a screen copy, the card warns about possible overlapping content.
 
-**Appshots** names the feature; **an appshot** is one snapshot it produces — the way a screenshot relates to screenshots. The envelope tag stays `<appshot>` because it carries one capture.
+Capture and encoding run locally. Review the draft before sending, since a window can expose addresses, documents, or account information.
 
-## What gets captured
-
-Two independent channels:
-
-| Channel | API | Product | Needs the app's cooperation |
-| --- | --- | --- | --- |
-| Image | `PrintWindow` | The window's own pixels | No |
-| Text | UI Automation / MSAA | The control tree the app exposes | **Yes** |
-
-The image is taken from the window itself, so overlapping windows do not affect it.
-
-The text channel picks between two engines:
-
-| Engine | When | Reads |
-| --- | --- | --- |
-| UIA | Most apps (Chrome, Firefox, Telegram, WinUI) | Hierarchy, type, state, value, continuous page text |
-| MSAA | Apps UIA cannot read (self-drawn UIs such as WorkBuddy) | Hierarchy, type, state |
-
-The signal is **whether the UIA walk finished**, not the node count. A window closed to UIA burns the budget and gets truncated; one that is readable finishes cleanly.
-
-## Known limits
-
-**Image only.** When an app does not expose accessibility information — some canvas rendering, games, or apps with accessibility explicitly disabled.
-
-**Incomplete on the first capture after DSH starts.** Electron keeps its tree dormant until first requested. The official implementation behaves the same way.
-
-**`ID:` on Qt apps can be a long class path**. When the same long value repeats and a lookup table saves space, each node carries an `ID-ref:` pointing to the complete ID. Other long IDs show their first 80 characters and `[truncated]`.
-
-## Privacy
-
-- Everything is local: capture, tree read, PNG encoding. **No network.**
-- A capture only enters the conversation after you send it.
-- A captured window may contain sensitive text (address bar, account name, chat content). Check before sending.
-
-## Platform
-
-Windows 10 / 11. Depends on Win32 (`PrintWindow`, `SetWindowsHookEx`, UI Automation). No cross-platform implementation.
-
-## More
-
-[Issues](https://github.com/sizhe03/dsh-appshot/issues/new) · [Design notes](docs/DETAIL.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [MIT license](LICENSE)
+[Troubleshooting](docs/TROUBLESHOOTING.md) · [Design notes](docs/DETAIL.md) · [Report an issue](https://github.com/sizhe03/dsh-appshot/issues/new) · [MIT license](LICENSE)

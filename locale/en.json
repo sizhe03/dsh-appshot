@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Appshots",
-    "description": "Press both Ctrl keys to take an appshot: the window image plus the accessibility tree it exposes. Text outside the viewport included, no OCR.",
+    "description": "Press both Ctrl keys to add the frontmost window image and available text to your DSH draft.",
     "detail": "docs/DETAIL.md"
   }
 }

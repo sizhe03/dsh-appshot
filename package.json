@@ -1,8 +1,8 @@
 {
   "name": "dsh-appshot",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": false,
-  "description": "Capture the frontmost app window as an appshot: the window image plus the accessibility tree it exposes, text outside the viewport included, straight into the DSH composer. Not a screenshot tool.",
+  "description": "Press both Ctrl keys to add the frontmost window image and available text to your DeepSeek Harness draft on Windows.",
   "type": "module",
   "main": "./index.js",
   "exports": {

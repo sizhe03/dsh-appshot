@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "应用快照",
-    "description": "按左右两个 Ctrl 抓取最前面的应用窗口：画面加上它向系统暴露的无障碍树。屏幕外的文字也能读到，不需要 OCR。",
+    "description": "同时按左右两个 Ctrl，把最前面的应用窗口画面和可用文字放进 DSH 草稿。",
     "detail": "docs/DETAIL.md"
   }
 }

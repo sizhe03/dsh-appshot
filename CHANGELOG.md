@@ -4,13 +4,17 @@
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-12-05
+
 - 快照记录无障碍接口提供的链接目标、控件值，以及展开、折叠和滚动操作。链接地址随各自控件输出，密码控件的值不会写入快照。
 - Windows 计算器和设置的快照标注实际应用。Word 直接读取当前文档的正文，Firefox 保留当前页面的屏幕外文字并排除后台标签页的文档内容。
 - 截图使用物理像素并裁去系统的不可见窗口边框。高 DPI 下保留实际窗口分辨率。
 - 浏览器和编辑器可读取更长的正文。达到正文长度上限时标记部分抓取，并保留无障碍树能提供的其余文本。
 - 无障碍工作进程超时后，待处理的抓取由替代进程继续执行。关闭插件时会结束尚在启动的抓取。
+- 修复部分 Windows 窗口句柄在读取无障碍文字时解析失败的问题。
 - 酷狗主窗口的前台文字为空或被截断时，保留已取得的画面和文字，再从后台尝试补读同一窗口的 MSAA 内容。补读由独立进程处理，最多等待 750 毫秒。取消了按截断和节点数触发的全局前台补读。
 - 无障碍文字未标记截断时，快照用 `text-status="captured"` 和 `text-coverage="unknown"` 告知模型。正常快照卡片只显示窗口信息，旧草稿发送时也会转换旧的 `complete` 标签。
+- 更新中英文项目主页，提前展示安装步骤，并用实际抓取的演示文档说明截图与文字各自能提供的信息。
 
 ## [0.2.1] — 2026-12-01
 
@@ -97,7 +101,10 @@
 - DSH 冷启动后第一次抓取可能不完整。
 - Qt 应用的 `ID:` 是类名路径，截到 80 字符并标 `[truncated]`。
 
-[Unreleased]: https://github.com/sizhe03/dsh-appshot/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/sizhe03/dsh-appshot/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/sizhe03/dsh-appshot/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/sizhe03/dsh-appshot/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/sizhe03/dsh-appshot/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/sizhe03/dsh-appshot/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/sizhe03/dsh-appshot/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/sizhe03/dsh-appshot/compare/v0.1.0...v0.1.1
