@@ -2,6 +2,8 @@
 
 **A screenshot shows what’s on screen. An appshot can also read text outside the visible area.** On Windows, press both Ctrl keys together to add the current window image and the text its app exposes to your DSH draft. When the app exposes it through Windows accessibility, DSH can read paragraphs farther down the same page or ones you’ve already scrolled past.
 
+For example, if a Telegram channel has 800 messages, an appshot shows the current view and can include offscreen messages that Telegram has loaded and exposed to the system.
+
 [Install](#install) · [Examples](#examples) · [Capture coverage](#capture-coverage) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
 ## Install
