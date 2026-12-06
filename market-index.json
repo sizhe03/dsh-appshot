@@ -28,28 +28,56 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1795864512,
+          "publishTimestamp": 1795835711,
           "source": {
             "type": "npm"
           }
         },
         {
           "version": "0.1.1",
-          "publishTimestamp": 1795865628,
+          "publishTimestamp": 1795836827,
           "source": {
             "type": "npm"
           }
         },
         {
           "version": "0.1.2",
-          "publishTimestamp": 1795866390,
+          "publishTimestamp": 1795837589,
           "source": {
             "type": "npm"
           }
         },
         {
           "version": "0.1.3",
-          "publishTimestamp": 1795866656,
+          "publishTimestamp": 1795837855,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.2.0",
+          "publishTimestamp": 1796095533,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.2.1",
+          "publishTimestamp": 1796096087,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.2.2",
+          "publishTimestamp": 1796487351,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
+          "version": "0.2.3",
+          "publishTimestamp": 1796557155,
           "source": {
             "type": "npm"
           }

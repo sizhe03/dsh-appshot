@@ -19,6 +19,7 @@
     "assets",
     "locale",
     "docs",
+    "scripts",
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
@@ -59,7 +60,9 @@
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "sync-market": "node scripts/sync-market-versions.mjs",
+    "release-notes": "node scripts/changelog-section.mjs"
   },
   "repository": {
     "type": "git",
