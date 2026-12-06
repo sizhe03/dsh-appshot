@@ -1,6 +1,6 @@
 {
   "name": "dsh-appshot",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": false,
   "description": "Press both Ctrl keys to add the frontmost window image and available text to your DeepSeek Harness draft on Windows.",
   "type": "module",

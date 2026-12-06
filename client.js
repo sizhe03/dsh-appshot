@@ -5,7 +5,9 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     /** How long the fly-in takes, in milliseconds. */
-    const FLY_MS = 420
+    const FLY_MS = 340
+    const IMAGE_DECODE_TIMEOUT_MS = 1500
+    const ATTACHMENT_TIMEOUT_MS = 500
 
     const REF_PREFIX = 'appshot:'
     const ENVELOPE = /<appshot\b[\s\S]*?<\/appshot>/u
@@ -127,10 +129,16 @@ window.__ModuleLoader__.load({
 .dsh-appshot-select { flex: 0 0 auto; height: 34px; padding: 0 30px 0 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; cursor: pointer; appearance: none; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 16px) 14px, calc(100% - 11px) 14px; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
 .dsh-appshot-select:hover { background-color: var(--dsw-alias-interactive-bg-hover); }
 .dsh-appshot-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--dsw-alias-label-tertiary); padding: 0 2px; }
+.dsh-appshot-demo { margin: 0; max-width: 560px; }
+.dsh-appshot-demo figcaption { margin: 0 0 8px; font-size: 14px; font-weight: 500; }
+.dsh-appshot-demo video { display: block; width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2); }
 .dsh-appshot-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-label-tertiary); }
 .dsh-appshot-dot[data-state="on"] { background: var(--dsw-alias-state-success-primary); }
 .dsh-appshot-dot[data-state="off"] { background: var(--dsw-alias-state-error-primary); }
 .dsh-appshot-dot[data-state="unknown"] { background: transparent; border: 1px solid var(--dsw-alias-label-tertiary); }
+.dsh-appshot-flight { position: fixed; z-index: 2147483000; pointer-events: none; overflow: hidden; border-radius: 10px; outline: 1px solid rgba(88, 131, 221, 0.28); }
+.dsh-appshot-flight img { display: block; width: 100%; height: 100%; }
+.dsh-appshot-flight-flash { position: absolute; inset: 0; background: #f3f7ff; opacity: 0; }
 .dsh-appshot-error { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 10000; max-width: calc(100% - 32px); padding: 10px 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 `
 
@@ -345,6 +353,19 @@ window.__ModuleLoader__.load({
                   ? '快捷键已就绪'
                   : '快捷键未就绪，重启 DSH 后再试',
           ),
+        ),
+        h(
+          'figure',
+          { className: 'dsh-appshot-demo' },
+          h('figcaption', null, '观看演示'),
+          h('video', {
+            src: '/appshot/demo.mp4',
+            poster: '/appshot/demo-cover.webp',
+            controls: true,
+            playsInline: true,
+            preload: 'none',
+            'aria-label': '应用快照演示：从 Telegram 读取屏幕外的文字',
+          }),
         ),
       )
     }
@@ -722,124 +743,117 @@ window.__ModuleLoader__.load({
           return recent
         }
 
-        /**
-         * Locate the composer on screen, falling back to its usual place.
-         * @returns {{left: number, top: number, width: number, height: number}} rect.
-         */
-        function railRect() {
-          for (const selector of ['[data-composer-card]', '[data-composer-overlay]']) {
-            for (const node of document.querySelectorAll(selector)) {
-              if (!node || node.hidden) continue
-              const style = window.getComputedStyle(node)
-              if (style.display === 'none' || style.visibility === 'hidden') continue
-              const box = node.getBoundingClientRect()
-              if (box.width <= 0 || box.height <= 0) continue
-              if (box.top < window.innerHeight * 0.35) continue
-              return { left: box.left, top: box.top, width: box.width, height: box.height }
-            }
-          }
-          const width = window.innerWidth
-          return { left: width * 0.5 - 260, top: window.innerHeight * 0.72, width: 520, height: 120 }
-        }
+        let stopFlyIn = null
 
         /**
-         * Draw the thumbnail flying from the captured window into the composer.
-         * @param {object} shot - snapshot payload, including source bounds.
-         * @param {Blob} blob - captured PNG bytes.
-         * @returns {{cancel: () => void}|null} a handle that removes the overlay.
+         * Carry the captured window into its rendered attachment. The viewport
+         * fit keeps the start rect valid across monitors and DPI settings.
          */
         function flyIn(shot, blob) {
+          if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+          if (typeof window.requestAnimationFrame !== 'function') return
+          stopFlyIn?.()
+
+          let url
+          let layer
+          let frame
+          let landing
+          let nextFrame
+          let timeout
+          let stopped = false
+          const cleanup = () => {
+            if (stopped) return
+            stopped = true
+            clearTimeout(timeout)
+            window.cancelAnimationFrame(nextFrame)
+            frame?.cancel()
+            landing?.cancel()
+            layer?.remove()
+            if (url) URL.revokeObjectURL(url)
+            if (stopFlyIn === cleanup) stopFlyIn = null
+          }
+          stopFlyIn = cleanup
+          timeout = setTimeout(cleanup, IMAGE_DECODE_TIMEOUT_MS)
+
           try {
-            const target = railRect()
-            const url = URL.createObjectURL(blob)
-            const layer = document.createElement('div')
-            layer.setAttribute('data-appshot-flyin', 'true')
-            Object.assign(layer.style, {
-              position: 'fixed',
-              inset: '0',
-              pointerEvents: 'none',
-              zIndex: '2147483000',
-            })
-
-            const thumb = document.createElement('img')
-            thumb.src = url
-            Object.assign(thumb.style, {
-              position: 'fixed',
-              objectFit: 'cover',
-              borderRadius: '8px',
-              boxShadow: '0 12px 40px rgba(0, 0, 0, 0.35)',
-              willChange: 'transform, opacity',
-              transformOrigin: 'top left',
-            })
-
-            const hasSource =
-              typeof shot.sourceX === 'number' &&
-              typeof shot.sourceY === 'number' &&
-              typeof shot.sourceWidth === 'number' &&
-              typeof shot.sourceHeight === 'number' &&
-              shot.sourceWidth > 0 &&
-              shot.sourceHeight > 0
-
-            const start = hasSource
-              ? { left: shot.sourceX, top: shot.sourceY, width: shot.sourceWidth, height: shot.sourceHeight }
-              : {
-                  left: window.innerWidth * 0.2,
-                  top: window.innerHeight * 0.15,
-                  width: window.innerWidth * 0.6,
-                  height: window.innerHeight * 0.45,
+            url = URL.createObjectURL(blob)
+            const image = document.createElement('img')
+            image.alt = ''
+            image.src = url
+            image.decode().then(() => {
+              if (stopped) return
+              clearTimeout(timeout)
+              timeout = setTimeout(cleanup, ATTACHMENT_TIMEOUT_MS)
+              const findAttachment = () => {
+                try {
+                  if (stopped) return
+                  for (const attachment of document.querySelectorAll('[data-composer-card] img[alt]')) {
+                    if (attachment.alt !== shot.name) continue
+                    const target = attachment.getBoundingClientRect()
+                    if (target.width < 1 || target.height < 1 || target.top < 0 || target.bottom > window.innerHeight) continue
+                    animate(attachment, target)
+                    return
+                  }
+                  nextFrame = window.requestAnimationFrame(findAttachment)
+                } catch {
+                  cleanup()
                 }
-
-            const end = { left: target.left + 16, top: target.top - 76, width: 64, height: 64 }
-
-            Object.assign(thumb.style, {
-              left: `${start.left}px`,
-              top: `${start.top}px`,
-              width: `${start.width}px`,
-              height: `${start.height}px`,
-              opacity: '0.92',
-            })
-
-            layer.appendChild(thumb)
-            document.body.appendChild(layer)
-
-            const frame = thumb.animate(
-              [
-                {
-                  left: `${start.left}px`,
-                  top: `${start.top}px`,
-                  width: `${start.width}px`,
-                  height: `${start.height}px`,
-                  opacity: 0.92,
-                  borderRadius: '4px',
-                },
-                {
-                  left: `${end.left}px`,
-                  top: `${end.top}px`,
-                  width: `${end.width}px`,
-                  height: `${end.height}px`,
-                  opacity: 1,
-                  borderRadius: '8px',
-                },
-              ],
-              { duration: FLY_MS, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)', fill: 'forwards' },
-            )
-
-            const cleanup = () => {
-              try {
-                URL.revokeObjectURL(url)
-                layer.remove()
-              } catch {
-                // Already gone.
               }
-            }
 
-            frame.onfinish = () => setTimeout(cleanup, 90)
-            frame.oncancel = cleanup
-            setTimeout(cleanup, FLY_MS + 6000)
-            state.animated++
-            return { cancel: cleanup }
+              function animate(attachment, target) {
+                const imageScale = Math.min(
+                  window.innerWidth * 0.96 / image.naturalWidth,
+                  window.innerHeight * 0.92 / image.naturalHeight,
+                )
+                const width = image.naturalWidth * imageScale
+                const height = image.naturalHeight * imageScale
+                const left = (window.innerWidth - width) / 2
+                const top = (window.innerHeight - height) / 2
+                const x = target.left + target.width / 2 - window.innerWidth / 2
+                const y = target.top + target.height / 2 - window.innerHeight / 2
+                const scale = Math.max(target.width / width, target.height / height)
+                const cropX = Math.max(0, (width - target.width / scale) / 2)
+                const cropY = Math.max(0, (height - target.height / scale) / 2)
+                const rectClip = 'inset(0 round 10px)'
+                const endClip = `inset(${cropY}px ${cropX}px round ${8 / scale}px)`
+                const endTransform = `translate(${x}px, ${y}px) scale(${scale})`
+
+                layer = document.createElement('div')
+                layer.className = 'dsh-appshot-flight'
+                layer.setAttribute('aria-hidden', 'true')
+                layer.setAttribute('data-appshot-flyin', 'true')
+                Object.assign(layer.style, {
+                  left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`,
+                })
+                const flash = document.createElement('span')
+                flash.className = 'dsh-appshot-flight-flash'
+                layer.append(image, flash)
+                document.body.appendChild(layer)
+
+                flash.animate([{ opacity: 0 }, { opacity: 0.48, offset: 0.26 }, { opacity: 0 }], { duration: 112 })
+                frame = layer.animate(
+                  [
+                    { transform: 'none', clipPath: rectClip, opacity: 1, offset: 0 },
+                    { transform: 'none', clipPath: rectClip, opacity: 1, offset: 0.14, easing: 'cubic-bezier(0.19, 0.72, 0.28, 1)' },
+                    { transform: endTransform, clipPath: endClip, opacity: 1, offset: 0.85 },
+                    { transform: endTransform, clipPath: endClip, opacity: 0 },
+                  ],
+                  { duration: FLY_MS, fill: 'both' },
+                )
+                landing = attachment.animate(
+                  [{ opacity: 0 }, { opacity: 0, offset: 0.73 }, { opacity: 1 }],
+                  { duration: FLY_MS, fill: 'both' },
+                )
+                frame.onfinish = cleanup
+                clearTimeout(timeout)
+                timeout = setTimeout(cleanup, FLY_MS + 100)
+                state.animated++
+              }
+
+              nextFrame = window.requestAnimationFrame(findAttachment)
+            }).catch(cleanup)
           } catch {
-            return null
+            cleanup()
           }
         }
 
@@ -1052,6 +1066,7 @@ window.__ModuleLoader__.load({
           return () => {
             stopped = true
             lifetime.abort()
+            stopFlyIn?.()
             window.removeEventListener('focus', onFocus)
             window.removeEventListener('keydown', onInteraction, true)
             window.removeEventListener('click', onInteraction)

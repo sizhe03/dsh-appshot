@@ -9,6 +9,7 @@
  *   fallback for clients whose event stream is disconnected.
  */
 import { writeFileSync, mkdirSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { readSettings, settingsPatch, writeSettings } from './lib/settings.js'
@@ -160,10 +161,6 @@ export async function apply(ctx, config = {}) {
       elapsedMs: item.elapsedMs,
       destination: item.destination ?? settings.destination,
       capturedAt: item.capturedAt,
-      sourceX: item.source?.left ?? null,
-      sourceY: item.source?.top ?? null,
-      sourceWidth: item.source?.width ?? null,
-      sourceHeight: item.source?.height ?? null,
       imageUrl: '/appshot/image',
     }
   }
@@ -204,8 +201,6 @@ export async function apply(ctx, config = {}) {
       try {
         const hwnd = GetForegroundWindow()
 
-        if (sound) playShutter?.()
-
         let releaseCapture
         const captureDone = new Promise((resolve) => { releaseCapture = resolve })
 
@@ -237,6 +232,7 @@ export async function apply(ctx, config = {}) {
 
         const shot = await takeAppshot(hwnd, {
           captureText,
+          onCapture: sound ? playShutter : undefined,
           moveToBackground: raisePromise && (() => {
             releaseCapture()
             return raisePromise
@@ -306,6 +302,47 @@ export async function apply(ctx, config = {}) {
   function reject(res, status) {
     res.writeHead(status, { 'cache-control': 'no-store' })
     res.end()
+  }
+
+  for (const [file, contentType] of [['demo.mp4', 'video/mp4'], ['demo-cover.webp', 'image/webp']]) {
+    const assetUrl = new URL(`./assets/${file}`, import.meta.url)
+    let assetRead
+    registerRoute(`/appshot/${file}`, async (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return reject(res, 405)
+      let media
+      try {
+        // Both simultaneous requests and later seeks can reuse the same bytes.
+        media = await (assetRead ??= readFile(assetUrl))
+      } catch (error) {
+        assetRead = undefined
+        log(`demo asset read failed for ${file}: ${error.code ?? 'unknown error'}`)
+        return reject(res, error.code === 'ENOENT' ? 404 : 500)
+      }
+      const headers = {
+        'content-type': contentType,
+        'content-length': media.length,
+        'cache-control': 'private, no-cache',
+        'accept-ranges': 'bytes',
+      }
+      let body = media
+      let status = 200
+      if (req.headers.range) {
+        const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range)
+        const start = range?.[1] ? Number(range[1]) : Math.max(0, media.length - Number(range?.[2]))
+        const end = range?.[1] && range[2] ? Math.min(Number(range[2]), media.length - 1) : media.length - 1
+        if (!range || !(start <= end) || (!range[1] && !range[2])) {
+          res.writeHead(416, { 'content-range': `bytes */${media.length}`, 'cache-control': 'no-store' })
+          res.end()
+          return
+        }
+        status = 206
+        body = media.subarray(start, end + 1)
+        headers['content-range'] = `bytes ${start}-${end}/${media.length}`
+        headers['content-length'] = body.length
+      }
+      res.writeHead(status, headers)
+      res.end(req.method === 'HEAD' ? undefined : body)
+    })
   }
 
   registerRoute('/appshot/events', (req, res) => {

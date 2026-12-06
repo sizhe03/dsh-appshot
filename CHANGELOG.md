@@ -4,7 +4,14 @@
 
 ## [Unreleased]
 
+## [0.2.3] — 2026-12-06
+
+- 打开菜单或对话框时，Chrome 等应用的 TextPattern 只返回对话框内容。此前快照会把无障碍树里的整页正文一并省略，现在只省略与文档文本逐行完全相同的静态文字，网页正文照常保留。
 - 文字抓取进程兼容旧宿主发送的无符号窗口句柄，避免 Telegram 等窗口只留下截图。
+- 应用快照设置页新增 Telegram 公开频道演示，展示截图和屏幕外文字怎样一起进入草稿。
+- 快照画面短闪后缩进实际的附件缩略图，并遵循系统的减少动态效果设置。
+- 成功抓到窗口画面后才播放快门音。
+- 演示视频和封面在首次请求时读取一次并缓存，拖动进度不再重复读盘。
 
 ## [0.2.2] — 2026-12-06
 
@@ -103,7 +110,8 @@
 - DSH 冷启动后第一次抓取可能不完整。
 - Qt 应用的 `ID:` 是类名路径，截到 80 字符并标 `[truncated]`。
 
-[Unreleased]: https://github.com/sizhe03/dsh-appshot/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/sizhe03/dsh-appshot/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/sizhe03/dsh-appshot/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/sizhe03/dsh-appshot/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/sizhe03/dsh-appshot/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/sizhe03/dsh-appshot/compare/v0.1.3...v0.2.0

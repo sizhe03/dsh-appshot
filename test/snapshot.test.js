@@ -77,6 +77,16 @@ test('snapshot uses a background MSAA supplement only for incomplete KuGou captu
     assert.equal(shot.png.toString(), 'fixture png')
   })
 
+  await t.test('plays capture feedback only after the window pixels are available', async () => {
+    const options = { onCapture: () => fixture.trace.push('shutter') }
+    await capture({}, options)
+    assert.deepEqual(fixture.trace, ['uia', 'image', 'shutter', 'prepare', 'background', 'msaa'])
+
+    const missing = await capture({ alive: false }, options)
+    assert.equal(missing, null)
+    assert.deepEqual(fixture.trace, [])
+  })
+
   await t.test('retains the foreground result if the supplemental probe fails or DSH cannot raise', async () => {
     for (const overrides of [
       { supplement: new Error('MSAA provider failed') },

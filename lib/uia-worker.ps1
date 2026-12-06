@@ -458,6 +458,7 @@ public static class DshUiaExtractor {
         var automationIds = new AutomationIdOutput(textSb);
         var states = new List<string>(6);
         var actions = new List<string>(4);
+        HashSet<string> documentLines = null;
         int visited = 0;
         int emitted = 0;
         bool truncated = false;
@@ -501,7 +502,9 @@ public static class DshUiaExtractor {
 
                 visited++;
 
-                string name = CleanSingleLine(TryGetCached(el, AutomationElement.NameProperty) as string, 600);
+                const int nameLimit = 600;
+                string rawName = TryGetCached(el, AutomationElement.NameProperty) as string ?? string.Empty;
+                string name = CleanSingleLine(rawName, nameLimit);
                 ControlType ct = TryGetCached(el, AutomationElement.ControlTypeProperty) as ControlType;
                 int ctId = ct != null ? ct.Id : -1;
                 bool offscreen = object.Equals(TryGetCached(el, AutomationElement.IsOffscreenProperty), true);
@@ -664,17 +667,26 @@ public static class DshUiaExtractor {
                     }
                 }
 
-                // Once the Document's TextPattern gave us the reading-order
-                // text, repeating the same strings as individual Text nodes
-                // only inflates the transcript. This check has to happen before
-                // anything is appended: writing first and testing afterwards
-                // leaves the line in the buffer.
+                // TextPattern may return only a dialog even when the tree
+                // still exposes the underlying page. Drop only exact lines
+                // that already appear in the document text.
                 bool staticTextInsideDocument = documentText.Length > 0
                     && !documentTextTruncated
                     && current.InsideDocument
                     && ctId == TextId
                     && !interactiveRole;
-                if (staticTextInsideDocument && value.Length == 0 && actions.Count == 0) continue;
+                if (staticTextInsideDocument && value.Length == 0 && actions.Count == 0) {
+                    if (documentLines == null) {
+                        documentLines = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (string line in documentText.Split('\n')) {
+                            documentLines.Add(line.Trim());
+                        }
+                    }
+                    // The display limit must not turn a whole-line comparison
+                    // into a prefix match or make long duplicates unmatchable.
+                    string fullName = rawName.Length <= nameLimit ? name : rawName.Trim();
+                    if (documentLines.Contains(fullName)) continue;
+                }
 
                 if (emitted > 0) textSb.Append('\n');
                 if (indentSpaces > 0) textSb.Append(' ', indentSpaces);

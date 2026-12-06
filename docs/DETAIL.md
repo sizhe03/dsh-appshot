@@ -38,11 +38,12 @@ Firefox 会报告同一窗口的后台标签文档。抓取时跳过标记为不
    │
    ├─ worker 线程：全局键盘钩子检测到双 Ctrl
    │     ↓ postMessage
-   ├─ Host 主线程：立即播放快门音
+   ├─ Host 主线程：获取前台窗口并抓图
    │     ↓
    │   GetForegroundWindow() 取当前窗口句柄
    │     ↓
    │   PrintWindow(PW_RENDERFULLCONTENT) 抓像素
+   │   成功抓到画面后播放快门音（可关闭）
    │     ↓
    │   常驻 PowerShell worker：取无障碍树
    │     ↓
