@@ -81,6 +81,13 @@
           "source": {
             "type": "npm"
           }
+        },
+        {
+          "version": "0.2.4",
+          "publishTimestamp": 1797139437,
+          "source": {
+            "type": "npm"
+          }
         }
       ],
       "icon": "./assets/icon-180.png"
