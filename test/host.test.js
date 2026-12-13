@@ -32,6 +32,12 @@ test('AppShot transport requires loopback and an authenticated owner', () => {
   assert.equal(appshotRequestRejection({ admit: () => ({ rejection: 401 }) }, socket('127.0.0.1')), 401)
   assert.equal(appshotRequestRejection({ admit: () => guest }, socket('::1')), 403)
   assert.equal(appshotRequestRejection({ admit: () => owner }, socket('::ffff:127.0.0.1')), undefined)
+
+  // DSH 0.3+ passes an already-authorized Peer to WebServer route handlers.
+  const unusedConnection = { admit: () => { throw new Error('should not re-admit') } }
+  assert.equal(appshotRequestRejection(unusedConnection, socket('127.0.0.1'), owner.peer), undefined)
+  assert.equal(appshotRequestRejection(unusedConnection, socket('127.0.0.1'), guest.peer), 403)
+  assert.equal(appshotRequestRejection(unusedConnection, socket('192.168.1.50'), owner.peer), 403)
 })
 
 test('image-only and partial capture metadata can accompany the image', () => {

@@ -8,7 +8,7 @@
 
 ## 安装
 
-在 Windows 版 DSH 的插件市场搜索 **应用快照**，安装或更新后重启 DSH。插件要求 DSH `>=0.2.2-rc.5 <0.3.0-0`。包名为 `dsh-appshot`。 [npm](https://www.npmjs.com/package/dsh-appshot)
+在 Windows 版 DSH 的插件市场搜索 **应用快照**，安装或更新后重启 DSH。插件要求 DSH `>=0.2.2-rc.5 <0.4.0-0`。包名为 `dsh-appshot`。 [npm](https://www.npmjs.com/package/dsh-appshot)
 
 1. 把要分享的窗口切到最前面。
 2. **同时按下左 Ctrl 和右 Ctrl。** DSH 回到前台，快照出现在草稿中。

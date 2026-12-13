@@ -8,7 +8,7 @@ For example, if a Telegram channel has 800 messages, an appshot shows the curren
 
 ## Install
 
-In DSH for Windows, search the plugin marketplace for **应用快照 (Appshots)** and restart DSH after installing or updating. The plugin requires DSH `>=0.2.2-rc.5 <0.3.0-0` and is distributed as `dsh-appshot`. [npm](https://www.npmjs.com/package/dsh-appshot)
+In DSH for Windows, search the plugin marketplace for **应用快照 (Appshots)** and restart DSH after installing or updating. The plugin requires DSH `>=0.2.2-rc.5 <0.4.0-0` and is distributed as `dsh-appshot`. [npm](https://www.npmjs.com/package/dsh-appshot)
 
 1. Bring the window you want to share to the front.
 2. **Press the left and right Ctrl keys together.** DSH comes forward and adds the capture to your draft.

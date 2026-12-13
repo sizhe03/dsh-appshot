@@ -34,10 +34,16 @@ function log(message) {
 export const name = 'appshot'
 export const inject = ['connection', 'webServer']
 
-export function appshotRequestRejection(connection, req) {
+export function appshotRequestRejection(connection, req, peer) {
   const address = req.socket?.remoteAddress ?? ''
   if (address !== '::1' && !address.startsWith('127.') && !address.startsWith('::ffff:127.')) {
     return 403
+  }
+  // DSH 0.3+ authorizes WebServer routes before calling handler(req, res, peer).
+  // When an admitted Peer is supplied, verify owner role directly; otherwise
+  // fall back to connection.admit(req) for DSH 0.2.x and direct callers.
+  if (peer !== undefined) {
+    return peer?.principal?.kind === 'owner' ? undefined : 403
   }
   const admission = connection.admit(req)
   if ('rejection' in admission) return admission.rejection
@@ -95,6 +101,7 @@ export async function apply(ctx, config = {}) {
   const sseClients = new Map()
 
   let busy = false
+  let disposed = false
 
   let hotkey = null
   let takeAppshot = null
@@ -165,9 +172,10 @@ export async function apply(ctx, config = {}) {
     }
   }
 
-  /** Send the metadata to one live client and grant that client access to the PNG. */
+  /** Send the metadata to one live client (newest first) and grant that client access to the PNG. */
   function broadcastSnapshot(item) {
-    for (const [clientId, res] of sseClients) {
+    const clients = Array.from(sseClients.entries()).reverse()
+    for (const [clientId, res] of clients) {
       if (res.writableEnded || res.destroyed) {
         sseClients.delete(clientId)
         continue
@@ -192,7 +200,7 @@ export async function apply(ctx, config = {}) {
   }
 
   function onTrigger() {
-    if (busy) return
+    if (busy || disposed) return
     if (settings.hotkey === 'none') return
     busy = true
     const capturedAt = Date.now()
@@ -271,7 +279,7 @@ export async function apply(ctx, config = {}) {
       } finally {
         setTimeout(() => {
           busy = false
-        }, 250)
+        }, 250).unref?.()
       }
     })()
   }
@@ -280,8 +288,8 @@ export async function apply(ctx, config = {}) {
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
       path,
-      handler(req, res) {
-        const rejection = appshotRequestRejection(ctx.connection, req)
+      handler(req, res, peer) {
+        const rejection = appshotRequestRejection(ctx.connection, req, peer)
         if (rejection) {
           res.writeHead(rejection, { 'cache-control': 'no-store' })
           res.end()
@@ -347,7 +355,7 @@ export async function apply(ctx, config = {}) {
 
   registerRoute('/appshot/events', (req, res) => {
     if (req.method !== 'GET') return reject(res, 405)
-    const clientId = requestClientId(req, new URL(req.url, 'http://localhost'))
+    const clientId = requestClientId(req, new URL(req.url ?? '/', 'http://localhost'))
     if (!clientId) return reject(res, 400)
 
     sseClients.get(clientId)?.end()
@@ -363,11 +371,24 @@ export async function apply(ctx, config = {}) {
 
     while (pending.length > 0 && broadcastSnapshot(pending[0])) pending.shift()
 
-    const keepAlive = setInterval(() => res.write(': ping\n\n'), 25000)
-    res.on('close', () => {
+    const cleanup = () => {
       clearInterval(keepAlive)
       if (sseClients.get(clientId) === res) sseClients.delete(clientId)
-    })
+    }
+    const keepAlive = setInterval(() => {
+      if (res.writableEnded || res.destroyed) {
+        cleanup()
+        return
+      }
+      try {
+        res.write(': ping\n\n')
+      } catch {
+        cleanup()
+      }
+    }, 25000)
+    keepAlive.unref?.()
+    res.on('close', cleanup)
+    res.on('error', cleanup)
   })
 
   registerRoute('/appshot/image', (req, res) => {
@@ -433,6 +454,7 @@ export async function apply(ctx, config = {}) {
 
   ctx.effect(
     () => () => {
+      disposed = true
       for (const res of sseClients.values()) {
         try {
           res.end()

@@ -64,6 +64,13 @@ test('UIA worker recovers queued captures and cancels pending startup on disposa
     assert.equal((await normal).text, 'normal')
     assert.equal((await background).text, 'background')
   })
+
+  await t.test('kills hung worker child process on startup timeout', { timeout: 2000 }, async () => {
+    const worker = new UiaWorker({ startupTimeoutMs: 25 })
+    const result = await worker.extract(404)
+    assert.equal(result.available, false)
+    assert.equal(children.at(-1).killed, true)
+  })
 })
 
 test('PowerShell worker accepts either decimal representation of a window handle', {

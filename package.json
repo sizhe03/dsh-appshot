@@ -1,13 +1,15 @@
 {
   "name": "dsh-appshot",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": false,
   "description": "Press both Ctrl keys to add the frontmost window image and available text to your DeepSeek Harness draft on Windows.",
   "type": "module",
+  "icon": "./icon.svg",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
@@ -44,19 +46,22 @@
   "license": "MIT",
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
   },
   "dependencies": {
     "@koromix/koffi-win32-x64": "^3.3.8",
     "koffi": "^3.1.1"
   },
   "dsh": {
+    "manifestVersion": 1,
     "bundle": {
+      "platforms": [
+        "win32"
+      ],
       "patch": "./cordis.patch.yml"
     },
     "client": {
-      "platform": "web",
-      "immediately": true
+      "platform": "web"
     }
   },
   "scripts": {

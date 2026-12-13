@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.2.4] — 2026-12-13
+
+- 适配 DeepSeek Harness 0.3.x：`engines.dsh` 放宽至 `>=0.2.2-rc.5 <0.4.0-0`，补充 `dsh.manifestVersion: 1`、`dsh.bundle.platforms: ["win32"]` 与顶层图标字段，移除客户端 `immediately: true` 标记。
+- `koffi` 加载链优先兼容 DSH 0.3 打包后的 `app.asar.unpacked` 路径，HTTP 路由优先复用 0.3 宿主已鉴权的 `peer` 并保留对 0.2.x `connection.admit` 的回退；投递快照前先通过 `canInsertReferences()` 检查输入框是否可插入引用。
+- 修复全局热键多项问题：生效自定义 `cooldownMs`、忽略长按连发，并在触发前校验另一侧 Ctrl 的真实按键状态，避免经 UAC 或锁屏漏收抬起事件后单按 Ctrl 误触发。
+- 修复标题含 `&`、`"`、`<`、`>` 时快照卡片和剪贴板文本显示原始 XML 实体的问题，修复深色模式下设置页原生下拉框选项的对比度，并为普通聊天消息的 `userText` 匹配增加快速路径。
+- 加固资源与生命周期清理：为 SSE 心跳增加断连与异常保护、启动超时时清理无障碍工作进程、释放 GDI 句柄前做空值保护、确保 `AttachThreadInput` 精确配对解绑，并在退出路径补充定时器 `.unref()`。
+
 ## [0.2.3] — 2026-12-06
 
 - 打开菜单或对话框时，Chrome 等应用的 TextPattern 只返回对话框内容。此前快照会把无障碍树里的整页正文一并省略，现在只省略与文档文本逐行完全相同的静态文字，网页正文照常保留。

@@ -10,6 +10,7 @@ const client = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 function startClient(t, {
   openWorkspace = async (_workspace, open) => open('new'),
   getImage = async () => new Blob(['mock image']),
+  canInsertReferences,
 } = {}) {
   const effects = new Map()
   const events = new Map()
@@ -19,7 +20,7 @@ function startClient(t, {
   const notices = []
   const opened = []
   const released = []
-  let source, pollActivity, clock = 1000, selection = 'old', refuseReference = false
+  let source, userTextRule, pollActivity, clock = 1000, selection = 'old', refuseReference = false, draftCreates = 0
   const read = (map, id) => {
     if (!map.has(id)) map.set(id, [])
     return map.get(id)
@@ -27,6 +28,7 @@ function startClient(t, {
   const ctx = {
     effect: (effect, name) => effects.set(name, effect),
     inputTriggers: { registerSource: (value) => { source = value } },
+    uiConversation: { userText: { register: (rule) => { userTextRule = rule; return () => {} } } },
     workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: 'workspace', sessionIds: ['old', 'new'] }] }) } },
     sessions: { scope: (id) => id && { id }, list: { getSnapshot: () => ({ byId: {} }) } },
     uiWorkspace: { openWorkspace: async (id, open) => {
@@ -34,9 +36,13 @@ function startClient(t, {
       await openWorkspace(id, open)
     } },
     conversation: {
-      createDrafts: (_id, files) => files.map((file) => ({ id: file.name })),
+      createDrafts: (_id, files) => {
+        draftCreates++
+        return files.map((file) => ({ id: file.name }))
+      },
       releaseDraftAttachments: (drafts) => released.push(...drafts.map((draft) => draft.id)),
       input: { for: ({ id }) => ({
+        ...(canInsertReferences ? { canInsertReferences } : {}),
         addAttachments: (ids) => { read(attachments, id).push(...ids); return true },
         removeAttachment: (attachment) => attachments.set(id, read(attachments, id).filter((item) => item !== attachment)),
         state: { getSnapshot: () => ({ draftRev: 11, occurrences: read(references, id) }) },
@@ -71,9 +77,11 @@ function startClient(t, {
     fetch: async () => ({ ok: true, blob: getImage }),
   })
   effects.get('appshot: @ reference source')()
+  effects.get('appshot: transcript rule')()
   t.after(effects.get('appshot: snapshot stream')())
   return {
-    source, attachments, references, opened, notices, released,
+    source, userTextRule, attachments, references, opened, notices, released,
+    get draftCreates() { return draftCreates },
     capture(id, destination, extra = {}) {
       events.get('appshot')({ data: JSON.stringify({
         id, name: id + '.png', destination, capturedAt: clock,
@@ -196,4 +204,24 @@ test('ordinary snapshots keep coverage details out of the composer and in the pr
   assert.equal(await app.source.codec.serialize(legacy.ref),
     '<appshot app="Blender" text-status="captured" text-coverage="unknown">\nValue: text-status="complete"\n</appshot>')
   assert.equal(await app.source.codec.serialize(captured.ref), captured.ref.slice('appshot:'.length))
+})
+
+test('escaped XML entities in envelope attributes decode cleanly and userText matches accurately', (t) => {
+  const app = startClient(t)
+  const envelope = '<appshot app="Q&amp;A" window-title="A &amp; &quot;B&quot; &lt;1&gt;">\nbody\n</appshot>'
+  assert.equal(app.source.codec.clipboardText('appshot:' + envelope), '[应用快照 · A & "B" <1>]')
+  assert.equal(app.userTextRule.match('plain chat message without envelopes', 0), undefined)
+  const text = `prefix ${envelope} suffix`
+  const match = app.userTextRule.match(text, 0)
+  assert.equal(match.id, 'appshot')
+  assert.equal(text.slice(match.start, match.end), envelope)
+})
+
+test('blocked composer via canInsertReferences refuses delivery before creating drafts', async (t) => {
+  const app = startClient(t, { canInsertReferences: () => false })
+  app.capture('blocked', 'current')
+  await nextTurn()
+  assert.equal(app.draftCreates, 0)
+  assert.equal(app.attachments.size, 0)
+  assert.match(app.notices[0].text, /无法接收/)
 })

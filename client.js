@@ -12,6 +12,15 @@ window.__ModuleLoader__.load({
     const REF_PREFIX = 'appshot:'
     const ENVELOPE = /<appshot\b[\s\S]*?<\/appshot>/u
 
+    function unescapeAttr(value) {
+      if (!value || !value.includes('&')) return value || ''
+      return value
+        .replaceAll('&quot;', '"')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+    }
+
     function referenceText(ref) {
       const text = ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : ''
       return ENVELOPE.exec(text)?.[0] === text ? text : null
@@ -127,6 +136,7 @@ window.__ModuleLoader__.load({
   font-variant-numeric: tabular-nums;
 }
 .dsh-appshot-select { flex: 0 0 auto; height: 34px; padding: 0 30px 0 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; cursor: pointer; appearance: none; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 16px) 14px, calc(100% - 11px) 14px; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
+.dsh-appshot-select option { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .dsh-appshot-select:hover { background-color: var(--dsw-alias-interactive-bg-hover); }
 .dsh-appshot-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--dsw-alias-label-tertiary); padding: 0 2px; }
 .dsh-appshot-demo { margin: 0; max-width: 560px; }
@@ -202,7 +212,10 @@ window.__ModuleLoader__.load({
         error: null,
       })
 
+      const mountedRef = React.useRef(true)
+
       React.useEffect(() => {
+        mountedRef.current = true
         let cancelled = false
         void (async () => {
           try {
@@ -221,6 +234,7 @@ window.__ModuleLoader__.load({
         })()
         return () => {
           cancelled = true
+          mountedRef.current = false
         }
       }, [])
 
@@ -240,9 +254,9 @@ window.__ModuleLoader__.load({
             })
             if (!response.ok) throw new Error(String(response.status))
             const data = await response.json()
-            setState((prev) => ({ ...prev, ...data, saving: false, error: null }))
+            if (mountedRef.current) setState((prev) => ({ ...prev, ...data, saving: false, error: null }))
           } catch {
-            setState((prev) => ({ ...prev, saving: false, error: '未能保存，请重试' }))
+            if (mountedRef.current) setState((prev) => ({ ...prev, saving: false, error: '未能保存，请重试' }))
           }
         })()
       }, [])
@@ -519,7 +533,7 @@ window.__ModuleLoader__.load({
                 clipboardText: (ref) => {
                   const text = referenceText(ref)
                   const tag = text?.slice(0, text.indexOf('>') + 1) ?? ''
-                  const title = /window-title="([^"]*)"/u.exec(tag)?.[1]
+                  const title = unescapeAttr(/window-title="([^"]*)"/u.exec(tag)?.[1])
                   return `[应用快照 · ${title || '窗口'}]`
                 },
                 async serialize(ref) {
@@ -556,8 +570,8 @@ window.__ModuleLoader__.load({
           const openTag = text.slice(0, text.indexOf('>') + 1)
           const appMatch = /\bapp="([^"]*)"/u.exec(openTag)
           const titleMatch = /window-title="([^"]*)"/u.exec(openTag)
-          const app = appMatch && appMatch[1] ? appMatch[1] : ''
-          const title = titleMatch && titleMatch[1] ? titleMatch[1] : ''
+          const app = appMatch && appMatch[1] ? unescapeAttr(appMatch[1]) : ''
+          const title = titleMatch && titleMatch[1] ? unescapeAttr(titleMatch[1]) : ''
           const status = captureStatus(
             /text-status="([^"]*)"/u.exec(openTag)?.[1],
             /capture-method="([^"]*)"/u.exec(openTag)?.[1],
@@ -660,9 +674,11 @@ window.__ModuleLoader__.load({
               // where a path rule would also claim.
               order: 60,
               match(text, from) {
-                const found = ENVELOPE.exec(text.slice(from))
+                const probe = text.indexOf('<appshot', from)
+                if (probe === -1) return undefined
+                const found = ENVELOPE.exec(text.slice(probe))
                 if (!found) return undefined
-                const start = from + found.index
+                const start = probe + found.index
                 const end = start + found[0].length
                 return {
                   id: 'appshot',
@@ -871,6 +887,9 @@ window.__ModuleLoader__.load({
 
           const file = new File([blob], shot.name, { type: 'image/png' })
           const input = ctx.conversation.input.for(actx)
+          if (shot.text && typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) {
+            return false
+          }
           const drafts = ctx.conversation.createDrafts(sessionId, [file], true)
           if (!drafts?.length) return false
           const ids = drafts.map((draft) => draft.id)
